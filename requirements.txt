@@ -1,0 +1,10 @@
+# CPU PyTorch (no NVIDIA GPU on this laptop). Install first with:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+rfdetr          # RF-DETR detector (Apache-2.0 for nano/small/medium/base)
+numpy
+pandas
+scipy
+opencv-python
+pytest

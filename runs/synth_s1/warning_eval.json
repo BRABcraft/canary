@@ -1,0 +1,20 @@
+{
+  "constant-velocity": {
+    "severe_conflicts": 521,
+    "warned_in_advance": 143,
+    "recall": 0.274,
+    "median_lead_s": 1.53,
+    "warning_episodes": 939,
+    "precision": 0.179,
+    "false_warnings_per_hour": 1542.0
+  },
+  "PathLSTM": {
+    "severe_conflicts": 521,
+    "warned_in_advance": 147,
+    "recall": 0.282,
+    "median_lead_s": 1.63,
+    "warning_episodes": 701,
+    "precision": 0.23,
+    "false_warnings_per_hour": 1080.0
+  }
+}

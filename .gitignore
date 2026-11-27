@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+# never commit footage or frames (privacy)
+videos/
+frames/
+*.mp4
+*.mov
+*.MP4
+*.MOV
+*.avi
+models/*.pt

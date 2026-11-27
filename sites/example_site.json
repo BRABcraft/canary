@@ -1,0 +1,30 @@
+{
+  "site_id": "example_site",
+  "description": "Example: copy this per camera position",
+  "image_points": [],
+  "world_points": [],
+  "world_points_are_latlon": false,
+  "image_size": null,
+  "camera_matrix": null,
+  "dist_coeffs": null,
+  "zones": {},
+  "process_fps": 10.0,
+  "min_px_per_m": 8.0,
+  "speed_limit_mph": 45.0,
+  "session_start": null,
+  "detector": {
+    "type": "rfdetr",
+    "size": "nano",
+    "weights": null,
+    "threshold": 0.4
+  },
+  "conflicts": {
+    "ttc_s": 1.5,
+    "pet_s": 5.0,
+    "severe_pet_s": 1.5,
+    "cell_m": 1.0,
+    "min_angle_deg": 30.0,
+    "max_pair_dist_m": 30.0,
+    "hard_brake_mps2": 3.0
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "video": "SYNTHETIC seed=1",
+  "site_id": "synthetic",
+  "native_fps": 30.0,
+  "stride": 3,
+  "fps": 10.0,
+  "start_s": 0.0,
+  "duration_s": 1800.0,
+  "frame_size": [
+    1920,
+    1080
+  ],
+  "detector": {
+    "type": "synthetic"
+  }
+}

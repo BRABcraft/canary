@@ -1,0 +1,98 @@
+"""Step 1 of the pipeline: video -> tracks.csv (pixels) + quality.csv.
+
+Video is read frame by frame and never written anywhere. Only box
+coordinates, classes and image-quality numbers are saved.
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .site import SiteConfig
+
+
+def frame_quality(gray: np.ndarray, ref_small: np.ndarray | None):
+    """Brightness, sharpness (variance of Laplacian) and camera shift in pixels
+    versus the first frame. Used to flag periods that should not be trusted."""
+    import cv2
+    small = cv2.resize(gray, (320, int(320 * gray.shape[0] / gray.shape[1])))
+    sharp = float(cv2.Laplacian(small, cv2.CV_64F).var())
+    shift = float("nan")
+    if ref_small is not None:
+        (dx, dy), _ = cv2.phaseCorrelate(np.float32(ref_small), np.float32(small))
+        shift = float(np.hypot(dx, dy) * gray.shape[1] / 320)
+    return float(small.mean()), sharp, shift, small
+
+
+def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, detector=None,
+                  start_s: float = 0.0, max_s: float | None = None, verbose: bool = True) -> Path:
+    import cv2
+    from .detect import build_detector
+    from .track import Tracker
+
+    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        raise FileNotFoundError(f"Cannot open video {video}")
+    native_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    if site.image_size and width and list(site.image_size) != [width, height]:
+        print(f"WARNING: video is {width}x{height} but calibration used {site.image_size}. "
+              "Calibrate on a frame from this camera setting.")
+    stride = max(1, int(round(native_fps / site.process_fps)))
+    fps = native_fps / stride
+    detector = detector or build_detector(site.detector)
+    tracker = Tracker(fps)
+
+    first = int(start_s * native_fps)
+    last = n_frames if max_s is None else min(n_frames or 10**12, first + int(max_s * native_fps))
+    if first:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+
+    rows, qrows = [], []
+    ref_small, idx, t0 = None, first, time.time()
+    quality_every = max(1, int(round(fps)))  # about once per second
+    processed = 0
+    while idx < last:
+        ok = cap.grab()
+        if not ok:
+            break
+        if (idx - first) % stride == 0:
+            ok, frame = cap.retrieve()
+            if not ok:
+                break
+            t = idx / native_fps
+            det = detector(frame)
+            for r in tracker.update(det):
+                r.update(frame=idx, t=round(t, 4)); rows.append(r)
+            if processed % quality_every == 0:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                b, s, sh, small = frame_quality(gray, ref_small)
+                ref_small = small if ref_small is None else ref_small
+                qrows.append({"t": round(t, 3), "brightness": b, "sharpness": s, "shift_px": sh, "n_det": len(det)})
+            processed += 1
+            if verbose and processed % 200 == 0:
+                done = (idx - first) / max(1, (last - first))
+                el = time.time() - t0
+                eta = el / max(done, 1e-6) - el if last < 10**12 else float("nan")
+                print(f"  {t:8.1f}s video  {processed / el:5.1f} frames/s  ETA {eta / 60:5.1f} min", flush=True)
+        idx += 1
+    cap.release()
+
+    cols = ["frame", "t", "track_id", "cls", "conf", "x1", "y1", "x2", "y2"]
+    pd.DataFrame(rows, columns=cols).to_csv(out / "tracks.csv", index=False)
+    pd.DataFrame(qrows).to_csv(out / "quality.csv", index=False)
+    meta = {"video": Path(video).name, "site_id": site.site_id, "native_fps": native_fps, "stride": stride,
+            "fps": fps, "start_s": start_s, "duration_s": (idx - first) / native_fps,
+            "frame_size": [width, height], "detector": site.detector,
+            "processed_frames": processed, "wall_time_s": round(time.time() - t0, 1)}
+    (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    if verbose:
+        print(f"Wrote {len(rows)} track rows from {processed} frames to {out}")
+    return out

@@ -1,0 +1,30 @@
+{
+  "site_id": "synthetic",
+  "video": "SYNTHETIC seed=1",
+  "hours": 0.5,
+  "road_users": 922,
+  "by_class": {
+    "car": 717,
+    "pedestrian": 106,
+    "truck": 63,
+    "bus": 26,
+    "cyclist": 10
+  },
+  "pet_conflicts": 1047,
+  "severe_pet": 521,
+  "ttc_conflicts": 935,
+  "hard_braking": 300,
+  "evt": {
+    "threshold_s": 3.0,
+    "n_exceed": 782,
+    "hours": 0.5,
+    "shape": -1.746,
+    "scale": 5.239,
+    "crash_equiv_per_hour": 0.0,
+    "ci90_low": 0.0,
+    "ci90_high": 0.4733195009126571,
+    "note": "Exploratory. Bounded tail (shape < 0) with endpoint above 0 s gives an estimate of 0."
+  },
+  "quality": {},
+  "calibration_rmse_m": 0.0
+}

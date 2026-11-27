@@ -1,0 +1,188 @@
+# CANARY Tier 3: portable intersection near-miss AI
+
+Put a camera on a tripod at an intersection, record, and CANARY measures what
+happened: who used the intersection, how fast vehicles went, and every near-miss
+(PET, TTC, hard braking). It then trains **our own model**, a path predictor that
+sees conflicts coming 1–3 seconds ahead.
+
+**Status (Nov 27, 2026):** all code runs and 12 automated tests pass. The real
+detector and tracker were checked on a short test clip. Everything else has been
+tested only on **synthetic** intersections. No real footage has gone through it
+yet, so **no accuracy numbers exist yet**: they come from your first sessions.
+
+```
+video ──► 1 detect (RF-DETR) ──► 2 track (ByteTrack) ──► 3 map to road (homography)
+      ──► 4 trajectories (meters, smoothed) ──► 5 measure: counts, speeds, PET/TTC conflicts
+      ──► 6 risk summary + report.md          ──► 7 PathLSTM: predict next 3 s, early warnings
+```
+
+## The two models you train
+
+| Model | What it learns | Labels needed | Where it trains | Proof it works |
+|---|---|---|---|---|
+| **Road-user detector** (RF-DETR fine-tune) | Spot pedestrians, cyclists, scooters, cars, trucks and buses in *our* camera's view | ~1,500–3,000 boxed frames | Google Colab GPU (`scripts/finetune_rfdetr.py`) | `scripts/eval_detector.py`: precision/recall before vs after fine-tuning |
+| **PathLSTM** (the centerpiece) | Where each road user will be in the next 1–3 s, from its last 1 s | **None.** A track's future positions are its own labels | This laptop, minutes (`train-predictor`) | Error vs the constant-velocity baseline on a held-out session; early-warning recall, lead time and precision (`eval-warning`) |
+
+## Setup (once)
+
+The virtual environment is already in `.venv` (Python 3.12, CPU PyTorch). In PowerShell:
+
+```powershell
+cd $HOME\Downloads\pres_ai_tier_3
+.\.venv\Scripts\Activate.ps1
+python -m pytest            # should say 12 passed
+python -m canary demo       # synthetic run -> runs\synthetic_demo\report.md
+```
+
+To rebuild on another computer: `py -3.12 -m venv .venv`, then install CPU torch
+(see `requirements.txt`), then `pip install -r requirements.txt`.
+
+## Gathering footage: field protocol
+
+**Camera settings**
+- 1080p, **30 fps**. 60 fps is fine; 4K is not needed and is slow to process.
+- **Turn off image stabilization**, and use the **"Linear"/no-fisheye lens mode** if the
+  camera has one (GoPro: Lens = Linear). Both warp the picture and break the
+  pixels-to-meters calibration.
+- Lock exposure or leave it on auto, but don't zoom during a session.
+
+**Placement**
+- Stand at a corner, behind the curb, on the sidewalk side. Aim diagonally across
+  the intersection so you can see both crossing streets, the crosswalks and the turn lanes.
+- **Higher is better.** A taller tripod or a monopod extension sees over cars and
+  reduces hidden road users. Weigh it down.
+- Frame at least two lane-line dashes in view (for the scale check).
+- **Don't touch the camera during a session.** If it gets bumped, note the time;
+  you'll recalibrate from a frame after the bump.
+
+**Every session (2 hours)**
+1. Written permission, supervising adult, dry forecast. Sign on the tripod
+   ("Student traffic-safety study, counts only, no video kept").
+2. Note the **start clock time**, the site name, the weather and the light.
+3. Name the file `SITE_YYYYMMDD_HHMM.mp4` (for example `oceanlakes_20261205_1600.mp4`) and put it in `videos\`.
+4. **Ground truth while recording** (this is what makes the AI credible):
+   - Two teammates tally counts by mode in 15-minute blocks → `manual\SITE_DATE_tally.csv`
+     with columns `bin,mode,count` (bin 0 = first 15 minutes).
+   - Optional speed check: an adult drives through at a steady 15, 25 or 35 mph
+     (GPS speed app). Write down the **video time** of each pass → `manual\SITE_DATE_gps.csv`
+     with columns `t,true_mph`.
+5. **Process within 24 hours, then delete the video** (project privacy rule). Only
+   the CSVs are kept.
+
+**How much:** aim for 6–8 sites × 2–3 sessions. Include one busy arterial
+(~50,000 vehicles/day) and one local street (~2,000), with peak and off-peak hours.
+
+## Processing a session
+
+Once per camera position (pick a frame where the road is visible):
+
+```powershell
+python -m canary new-site sites\oceanlakes_main.json --speed-limit 45
+python -m canary calibrate videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json
+python -m canary scale     videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json
+python -m canary zones     videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json
+```
+
+- **calibrate:** click 4–8 spots on the road surface that you can also find on
+  Google Maps satellite view (crosswalk corners, stop-bar ends, lane-line ends),
+  spread over the whole area. Then type each spot's `lat,lon` (right-click it in
+  Google Maps). Aim for a calibration error under 0.5 m.
+- **scale:** click both ends of one lane dash. It should read about 10 ft (a dash
+  plus its gap is about 40 ft). If it's way off, redo the calibration.
+- **zones:** draw one polygon per approach named `N`, `S`, `E`, `W` (the side the
+  traffic comes from), plus crosswalks if you like (`XW_N`, ...). Turning
+  movements come from these.
+
+Then, for every video:
+
+```powershell
+# quick test on the first 2 minutes
+python -m canary process videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json --out runs\test --max-seconds 120
+# full session (CPU: about 0.2 s per processed frame -> a 2-hour video at 10 fps takes ~4 hours; run it overnight,
+#  or set "process_fps": 5 in the site file to halve that)
+python -m canary process videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json --out runs\oceanlakes_20261205_1600
+python -m canary analyze runs\oceanlakes_20261205_1600
+```
+
+Open `runs\...\report.md`. Then validate it against the human data:
+
+```powershell
+python -m canary validate-counts runs\oceanlakes_20261205_1600 manual\oceanlakes_20261205_tally.csv
+python -m canary validate-speeds runs\oceanlakes_20261205_1600 manual\oceanlakes_20261205_gps.csv
+python -m canary flag videos\oceanlakes_20261205_1600.mp4 manual\oceanlakes_20261205_flags_A.csv   # reviewer A: SPACE at each near-miss
+python -m canary validate-conflicts runs\oceanlakes_20261205_1600 manual\oceanlakes_20261205_flags_A.csv --flags2 manual\oceanlakes_20261205_flags_B.csv
+python -m canary review videos\oceanlakes_20261205_1600.mp4 runs\oceanlakes_20261205_1600   # y/n on each CANARY conflict
+```
+
+## Training the models
+
+**Detector fine-tune (after the first 2–3 sessions)**
+1. `python -m canary frames videos\X.mp4 frames\X --every 10` saves about 400 frames per session.
+2. Upload them to Roboflow (free) or Label Studio and box every road user with these
+   class names: `pedestrian, cyclist, scooter, motorcycle, car, truck, bus`.
+   Include night, glare and crowded frames. Split train/valid/test **by session**,
+   not by frame. Export as COCO JSON.
+3. In Colab (GPU), run `scripts/finetune_rfdetr.py --data <dataset>`. Download the best checkpoint to `models\`.
+4. `python scripts\eval_detector.py <dataset>\test` and again with `--weights models\<checkpoint>.pth`.
+   The difference is your "before vs after" result.
+5. Put the checkpoint path in each site file under `"detector": {"weights": ...}` and reprocess.
+6. Delete the frames when you're done (they show people).
+
+**PathLSTM**
+
+```powershell
+python -m canary train-predictor runs\site1_s1 runs\site1_s2 runs\site2_s1 --val-run site2_s1
+python -m canary eval-warning runs\site2_s1 --model models\path_lstm.pt
+```
+
+Always hold out a whole session (`--val-run`) that the model never trained on.
+`train-predictor` prints path error at 1, 2 and 3 s for the constant-velocity
+baseline vs PathLSTM. `eval-warning` reports warning recall, lead time,
+precision and false warnings per hour for both.
+
+## What the outputs mean
+
+| File | Contents |
+|---|---|
+| `tracks.csv` | Raw boxes per frame (pixels) with track IDs |
+| `quality.csv` | Brightness, sharpness and camera shift each second (flags bad periods) |
+| `trajectories.csv` | Each road user's path in meters every 0.1 s, with speed, acceleration and heading |
+| `movements.csv` | One row per road user: type, entry/exit approach, turn, sustained speed |
+| `counts_15min.csv`, `speeds.csv` | Counts by mode and movement; 85th-percentile speed and share over the limit |
+| `conflicts_pet.csv` | Crossing near-misses: PET, type (vehicle-pedestrian ...), severity (severe < 1.5 s) |
+| `conflicts_ttc.csv` | Time-to-collision events ≤ 1.5 s (mostly rear-end type) |
+| `hard_braking.csv` | Decelerations stronger than ~0.3 g |
+| `conflict_rates.csv` | Conflicts per hour and per 1,000 road users (compare sites fairly) |
+| `summary.json`, `report.md` | Everything above in one page; every number traces to a CSV |
+
+## Honest limitations (say these before a judge does)
+
+- Synthetic results show the code is consistent, **not** that it is accurate on real video.
+  On synthetic data the pipeline recovered about 96% of true close calls (PET < 3 s),
+  at about 77% precision. The simulated intersection is far more conflict-heavy than a real one.
+- Vehicle positions use the bottom-center of the box (nearest bumper), not the vehicle center.
+- PET, TTC and the risk estimate assume a flat road and a good calibration.
+- The extreme-value "crash-equivalent" estimate from a few hours of video has a very
+  wide range. Use it to compare sites, not as a crash forecast.
+- No red-light-running detection yet (needs the signal state).
+- On this laptop's CPU, processing takes roughly twice the video length at 10 fps.
+
+## Code map
+
+```
+canary/site.py          site file, homography (pixels <-> meters), zones
+canary/detect.py        RF-DETR detector, rider merging (person + bike = cyclist)
+canary/track.py         our ByteTrack implementation (Kalman + two-stage matching)
+canary/pipeline.py      video -> tracks.csv (never writes video)
+canary/trajectories.py  tracks -> smoothed trajectories in meters
+canary/measures.py      movements, 15-minute counts, speeds
+canary/conflicts.py     PET, TTC (ellipse bodies), hard braking
+canary/risk.py          conflict rates, extreme-value estimate
+canary/analyze.py       runs steps 2-6, writes report.md
+canary/predict/         PathLSTM: dataset windows, model, training, early-warning scoring
+canary/synth.py         synthetic intersection for testing
+canary/tools.py         calibrate / zones / scale / frames / flag / review (OpenCV windows)
+canary/validate.py      compare with tallies, GPS runs and human flags
+scripts/                Colab fine-tuning and detector before/after test
+tests/                  pytest suite
+```

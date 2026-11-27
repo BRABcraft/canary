@@ -1,0 +1,6 @@
+group,n,mean_mph,p50_mph,p85_mph,share_over_limit,share_over_limit_plus10
+all vehicles,806,27.9,28.1,33.1,0.074,0.0
+approach E,254,28.8,29.1,33.1,0.063,0.0
+approach N,193,28.8,28.6,33.5,0.088,0.0
+approach S,196,27.0,27.6,33.1,0.066,0.0
+approach W,163,26.4,25.9,32.1,0.086,0.0
