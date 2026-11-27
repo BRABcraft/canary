@@ -28,7 +28,7 @@ video ──► 1 detect (RF-DETR) ──► 2 track (ByteTrack) ──► 3 map
 The virtual environment is already in `.venv` (Python 3.12, CPU PyTorch). In PowerShell:
 
 ```powershell
-cd $HOME\Downloads\pres_ai_tier_3
+cd $HOME\Downloads\canary
 .\.venv\Scripts\Activate.ps1
 python -m pytest            # should say 12 passed
 python -m canary demo       # synthetic run -> runs\synthetic_demo\report.md
