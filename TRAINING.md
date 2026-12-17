@@ -109,27 +109,47 @@ Keep the dots and underscores in the split keys: they match the video number in
 the file name and not a frame number. The script prints images and boxes per
 split; check that train, valid and test are all non-empty.
 
-## 6. Train on Google Colab (free GPU)
+## 6. Train (Colab, a friend's GTX 1080 Ti, or split across both)
 
-A laptop CPU is far too slow for real training. Zip `dataset\round1`, upload
-it to a **private** Google Drive folder, then in a new Colab notebook
-(**Runtime > Change runtime type > T4 GPU**):
+First time **one epoch** to get a real time estimate (`--benchmark`), then train.
+A checkpoint (`last.ckpt`) is saved after every epoch, so training can stop at
+any time and continue later with `--resume`, on the same or another computer.
+
+**Option A: Google Colab (free T4 GPU).** Zip `dataset\round1`, upload it to a
+**private** Google Drive folder, open a notebook (**Runtime > Change runtime
+type > T4 GPU**), upload `scripts/finetune_rfdetr.py` to its file panel:
 
 ```python
 from google.colab import drive; drive.mount('/content/drive')
 !unzip -q /content/drive/MyDrive/canary/round1.zip -d /content/canary_dataset
 !pip install -q "rfdetr[train,loggers]==1.12.1"
-# upload scripts/finetune_rfdetr.py to the notebook's file panel, then:
-!python finetune_rfdetr.py --data /content/canary_dataset --size nano --epochs 40 --out /content/drive/MyDrive/canary/out
+!python finetune_rfdetr.py --data /content/canary_dataset --out /content/drive/MyDrive/canary/out --benchmark
+!python finetune_rfdetr.py --data /content/canary_dataset --out /content/drive/MyDrive/canary/out --epochs 40
+# Colab disconnected? Run the same line with --resume added:
+!python finetune_rfdetr.py --data /content/canary_dataset --out /content/drive/MyDrive/canary/out --epochs 40 --resume
 ```
 
-Training on a Windows laptop also works for a quick check (very slow); run
-`$env:PYTHONUTF8 = "1"` first so RF-DETR's result tables print.
+Keep `--out` on Google Drive so the checkpoints survive a disconnect.
 
-Check the path after unzipping: `--data` must point at the folder that holds
-`train/`, `valid/` and `test/`. Training stops early when the validation score
-stops improving. Afterwards copy the best checkpoint (the trainer names it, for
-example `checkpoint_best_total.pth`) to `models\round1.pth`.
+**Option B: the GTX 1080 Ti** (setup in "Using the GTX 1080 Ti" below):
+
+```powershell
+py scripts\finetune_rfdetr.py --data dataset\round1 --out output\round1 --benchmark
+py scripts\finetune_rfdetr.py --data dataset\round1 --out output\round1 --epochs 40
+py scripts\finetune_rfdetr.py --data dataset\round1 --out output\round1 --epochs 40 --resume   # after a stop
+```
+
+On this card the script trains in full fp32 automatically (its fp16 is very
+slow). If it runs out of memory, use `--batch 4 --accum 4` (same effective batch).
+
+**Moving a run between computers:** copy the whole `--out` folder (it holds
+`last.ckpt`) and run the same command with `--resume`. Use rfdetr 1.12.1 on both.
+Two computers cannot usefully train the *same* model at the *same* time over the
+internet; split the training in time, not in parallel.
+
+`--data` must point at the folder that holds `train/`, `valid/` and `test/`.
+Training stops early when the validation score stops improving. Afterwards copy
+`checkpoint_best_total.pth` from the output folder to `models\round1.pth`.
 
 ## 7. Measure the improvement (before vs. after)
 
@@ -166,3 +186,67 @@ far-side queue), extract more frames from those conditions
 (`py scripts\prelabel.py ... --weights models\round1.pth`), correct, and retrain.
 Aim for about 1,500-3,000 labeled frames in total and at least 500 boxes of each
 heavy-vehicle type. Keep the same test hours so rounds stay comparable.
+
+## Splitting the work
+
+| Work | How to split it | Tool |
+|---|---|---|
+| Labeling (the biggest job) | Give each person their own frames folder and Label Studio project; merge the exports | `prelabel.py` per folder; `ls_to_coco.py export_a.json export_b.json dataset\round1 ...` |
+| Processing many hours of video | Each computer takes a shard of the video list; finished runs are copied into one folder | `py -m canary batch <videos or folder> <site> --out runs\dec2026 --shard 1/2` (2/2 on the other computer); `batch-status` shows progress |
+| Detector training | In time, not in parallel: stop and `--resume`, on the same or another computer | `finetune_rfdetr.py ... --resume` |
+| PathLSTM training | No need: minutes on a laptop CPU | `train-predictor` |
+
+`batch` skips videos that already have a finished run, so it is also how you
+resume a stopped processing job: run the same command again.
+
+## Using the GTX 1080 Ti
+
+The 1080 Ti (Pascal, compute 6.1, 11 GB) works, with two conditions:
+
+1. **PyTorch 2.14 or older, CUDA 12.6 build.** From PyTorch 2.15 the CUDA builds
+   no longer include Pascal kernels (this laptop's CANARY environment has 2.15).
+2. **NVIDIA driver from the 580 branch** (the last mainline branch for GTX 10-series cards).
+
+On the friend's computer (Python 3.12):
+
+```powershell
+git clone <the canary repo>   # or copy the folder, without .venv
+cd canary
+py -3.12 -m venv .venv-gpu
+.\.venv-gpu\Scripts\Activate.ps1
+pip install "torch==2.14.*" torchvision --index-url https://download.pytorch.org/whl/cu126
+pip install -r requirements.txt "rfdetr[train,loggers]==1.12.1"
+py -m canary gpu-check
+```
+
+`gpu-check` must say the GPU works; if it reports missing `sm_61` kernels, the
+wrong PyTorch build was installed. Then measure real speed on 2 minutes of video:
+
+```powershell
+py -m canary process "<video>" sites\miovision_dec2026.json --out runs\gpu_test --max-seconds 120 --batch 8
+```
+
+What we did **not** do for this card, on purpose: fp16 / TensorRT / torch.compile.
+Pascal's fp16 is very slow and torch.compile's GPU backend needs a newer card;
+fp32 plus batching (`--batch 8`) is the right setting here.
+
+## Time estimates
+
+Measured on this laptop's CPU: detection takes 203 ms per frame and everything
+else about 5 ms, so a GPU speeds processing up almost in proportion to its
+detection speed. GPU and training figures are **estimates** until `--benchmark`
+and the 2-minute `process` test above are run.
+
+| Job | Laptop CPU | GTX 1080 Ti (estimate) |
+|---|---|---|
+| Process 1 hour of video at 10 fps (36,000 frames) | about 2.2 h (measured speed) | about 12-20 min |
+| Process the 8 hours we have | about 18 h | about 1.5-3 h |
+| Process the whole Dec 4-10 recording (about 150 h, if the city shares it) | about 14 days | about 1.5-2 days |
+| Label 480 frames with pre-labels (about 1-2 min per frame) | 8-16 person-hours | same (people, not computers) |
+| Label 3,000 frames | 50-100 person-hours | same |
+| Train nano, 480 frames, 40 epochs | days | roughly 15-45 min |
+| Train nano, 3,000 frames, 40 epochs | not practical | roughly 1-3.5 h |
+| Train PathLSTM | minutes | minutes |
+
+Detector training time depends on the number of **labeled frames**, not on hours
+of video, so "training on all the hours" means labeling frames from all of them.

@@ -29,7 +29,8 @@ def frame_quality(gray: np.ndarray, ref_small: np.ndarray | None):
 
 
 def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, detector=None,
-                  start_s: float = 0.0, max_s: float | None = None, verbose: bool = True) -> Path:
+                  start_s: float = 0.0, max_s: float | None = None, verbose: bool = True,
+                  batch: int | None = None) -> Path:
     import cv2
     from .detect import StaticFilter, build_detector, keep_on_road
     from .track import Tracker
@@ -66,9 +67,37 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
         cap.set(cv2.CAP_PROP_POS_FRAMES, first)
 
     rows, qrows = [], []
-    ref_small, idx, t0 = None, first, time.time()
+    t0 = time.time()
     quality_every = max(1, int(round(fps)))  # about once per second
-    processed = 0
+    # Frames per detector call: 1 on a CPU; 4-16 on a GPU ("batch" in the site's
+    # "detector" settings, or --batch). Tracking still runs frame by frame, in order.
+    batch = max(1, int(batch or (site.detector or {}).get("batch", 1)))
+    many = batch > 1 and hasattr(detector, "detect_many")
+    state = {"ref": None, "processed": 0}
+    buf = []   # (frame index, time, frame)
+
+    def flush():
+        dets = detector.detect_many([b[2] for b in buf]) if many else [detector(b[2]) for b in buf]
+        for (fi, t, frame), det_raw in zip(buf, dets):
+            det = static(keep_on_road(det_raw, road), t)
+            for r in tracker.update(det):
+                r.update(frame=fi, t=round(t, 4))
+                rows.append(r)
+            if state["processed"] % quality_every == 0:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                b, s, sh, small = frame_quality(gray, state["ref"])
+                state["ref"] = small if state["ref"] is None else state["ref"]
+                qrows.append({"t": round(t, 3), "brightness": b, "sharpness": s, "shift_px": sh,
+                              "n_det_raw": len(det_raw), "n_det": len(det)})
+            state["processed"] += 1
+            if verbose and state["processed"] % 200 == 0:
+                done = (fi - first) / max(1, (last - first))
+                el = time.time() - t0
+                eta = el / max(done, 1e-6) - el if last < 10**12 else float("nan")
+                print(f"  {t:8.1f}s video  {state['processed'] / el:5.1f} frames/s  ETA {eta / 60:5.1f} min", flush=True)
+        buf.clear()
+
+    idx = first
     while idx < last:
         ok = cap.grab()
         if not ok:
@@ -77,25 +106,13 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
             ok, frame = cap.retrieve()
             if not ok:
                 break
-            t = idx / native_fps
-            det_raw = detector(frame)
-            det = static(keep_on_road(det_raw, road), t)
-            for r in tracker.update(det):
-                r.update(frame=idx, t=round(t, 4))
-                rows.append(r)
-            if processed % quality_every == 0:
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                b, s, sh, small = frame_quality(gray, ref_small)
-                ref_small = small if ref_small is None else ref_small
-                qrows.append({"t": round(t, 3), "brightness": b, "sharpness": s, "shift_px": sh,
-                              "n_det_raw": len(det_raw), "n_det": len(det)})
-            processed += 1
-            if verbose and processed % 200 == 0:
-                done = (idx - first) / max(1, (last - first))
-                el = time.time() - t0
-                eta = el / max(done, 1e-6) - el if last < 10**12 else float("nan")
-                print(f"  {t:8.1f}s video  {processed / el:5.1f} frames/s  ETA {eta / 60:5.1f} min", flush=True)
+            buf.append((idx, idx / native_fps, frame))
+            if len(buf) >= batch:
+                flush()
         idx += 1
+    if buf:
+        flush()
+    processed = state["processed"]
     cap.release()
 
     cols = ["frame", "t", "track_id", "cls", "conf", "x1", "y1", "x2", "y2"]
@@ -104,7 +121,7 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
     meta = {"video": Path(video).name, "site_id": site.site_id, "native_fps": native_fps, "stride": stride,
             "fps": fps, "start_s": start_s, "duration_s": (idx - first) / native_fps,
             "frame_size": [width, height], "detector": site.detector,
-            "processed_frames": processed, "wall_time_s": round(time.time() - t0, 1),
+            "processed_frames": processed, "wall_time_s": round(time.time() - t0, 1), "batch": batch,
             "road_mask_polygons": len(road), "static_suppressed": static.n_suppressed,
             "static_boxes": [[round(float(v), 1) for v in b] for b in static.static_boxes()]}
     (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")

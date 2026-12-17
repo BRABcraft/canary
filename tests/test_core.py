@@ -211,3 +211,49 @@ def test_detailed_label_aliases_map_to_canary_types():
     from canary.detect import ALIASES
     assert set(ALIASES.values()) <= set(ROAD_USER_CLASSES)
     assert ALIASES["pickup"] == "car" and ALIASES["tractor_trailer"] == "truck" and ALIASES["school_bus"] == "bus"
+
+
+# ---------------------------------------------------------------- GPU batching and sharding
+class _BlobDetector:
+    """Finds the white square in a synthetic frame (stands in for RF-DETR)."""
+    def __call__(self, frame):
+        ys, xs = np.nonzero(frame[:, :, 0] > 128)
+        if len(xs) == 0:
+            return Detections.empty()
+        return Detections(np.array([[xs.min(), ys.min(), xs.max(), ys.max()]], float), np.array([0.9]), ["car"])
+
+    def detect_many(self, frames):
+        return [self(f) for f in frames]
+
+
+def test_batched_detection_gives_the_same_tracks(tmp_path):
+    import cv2
+    from canary.pipeline import process_video
+    vid = tmp_path / "clip.avi"
+    w = cv2.VideoWriter(str(vid), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 240))
+    for i in range(60):
+        img = np.zeros((240, 320, 3), np.uint8)
+        x = 10 + 4 * i
+        img[100:140, x:x + 40] = 255
+        w.write(img)
+    w.release()
+    site = SiteConfig(site_id="t", process_fps=10.0)
+    a = pd.read_csv(process_video(vid, site, tmp_path / "b1", detector=_BlobDetector(), verbose=False, batch=1) / "tracks.csv")
+    b = pd.read_csv(process_video(vid, site, tmp_path / "b4", detector=_BlobDetector(), verbose=False, batch=4) / "tracks.csv")
+    assert len(a) > 40
+    pd.testing.assert_frame_equal(a, b)
+
+
+def test_shards_cover_every_video_once(tmp_path):
+    from canary.batch import is_done, list_videos, parse_shard, shard_of
+    for n in range(7):
+        (tmp_path / f"cam.{n:05d}.mp4").write_bytes(b"")
+    vids = list_videos([str(tmp_path)])
+    parts = [shard_of(vids, parse_shard(f"{k}/3")) for k in (1, 2, 3)]
+    assert sorted(v for p in parts for v in p) == vids and sum(map(len, parts)) == 7
+    out = tmp_path / "runs"; (out / vids[0].stem).mkdir(parents=True)
+    assert not is_done(out, vids[0])
+    (out / vids[0].stem / "meta.json").write_text("{}")
+    assert is_done(out, vids[0])
+    with pytest.raises(ValueError):
+        parse_shard("4/3")

@@ -1,6 +1,7 @@
 """Label Studio JSON export -> the COCO dataset folders RF-DETR trains on.
 
-    py scripts\\ls_to_coco.py labels_export.json dataset --valid 00113 --test 00070,00152
+    py scripts\\ls_to_coco.py labels_export.json dataset --valid ".00113_" --test ".00070_,.00152_"
+    py scripts\\ls_to_coco.py export_ana.json export_ben.json dataset ...   # labels split across people
 
 Every frame goes to train/, valid/ or test/ by its file name: a frame whose
 name contains a --valid or --test text goes there, the rest go to train/.
@@ -31,7 +32,8 @@ def image_path(src: str, root: Path) -> Path:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("export_json"); ap.add_argument("out_dir")
+    ap.add_argument("export_json", nargs="+", help="one or more Label Studio JSON exports (one per labeler)")
+    ap.add_argument("out_dir")
     ap.add_argument("--valid", default="", help="comma-separated text in file names that go to valid/")
     ap.add_argument("--test", default="", help="comma-separated text in file names that go to test/")
     ap.add_argument("--root", default=str(ROOT), help="Label Studio local-files root")
@@ -40,7 +42,14 @@ def main():
     a = ap.parse_args()
     root = Path(a.root).resolve()
     keys = {"valid": [s for s in a.valid.split(",") if s], "test": [s for s in a.test.split(",") if s]}
-    tasks = json.loads(Path(a.export_json).read_text(encoding="utf-8"))
+    tasks, seen = [], set()
+    for f in a.export_json:
+        for t in json.loads(Path(f).read_text(encoding="utf-8")):
+            img = t["data"]["image"]
+            if img in seen:
+                print(f"note: {img} is in more than one export; keeping the first")
+                continue
+            seen.add(img); tasks.append(t)
     names = sorted({lab for t in tasks for r in (t.get("annotations") or t.get("predictions") or [])
                     for x in r.get("result", []) for lab in x.get("value", {}).get("rectanglelabels", [])})
     cat = {n: i + 1 for i, n in enumerate(names)}

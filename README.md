@@ -211,10 +211,11 @@ canary/measures.py      movements, 15-minute counts, speeds
 canary/conflicts.py     PET, TTC (ellipse bodies), hard braking
 canary/risk.py          conflict rates, extreme-value estimate
 canary/analyze.py       runs steps 2-6, writes report.md
+canary/batch.py         many videos split across computers (--shard), gpu-check
 canary/predict/         PathLSTM: dataset windows, model, training, early-warning scoring
 canary/synth.py         synthetic intersection for testing
 canary/tools.py         calibrate / zones / mask / scale / frames / flag / review (OpenCV windows)
 canary/validate.py      compare with tallies, GPS runs and human flags
-scripts/                Colab fine-tuning and detector before/after test
+scripts/                fine-tuning (resumable, GPU-aware), pre-labeling, Label Studio -> COCO, detector test
 tests/                  pytest suite
 ```

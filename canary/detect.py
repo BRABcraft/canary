@@ -182,13 +182,15 @@ class RFDETRDetector:
     SIZES = {"nano": "RFDETRNano", "small": "RFDETRSmall", "medium": "RFDETRMedium",
              "base": "RFDETRBase", "large": "RFDETRLarge"}
 
-    def __init__(self, size: str = "nano", weights: str | None = None, threshold: float = 0.1):
+    def __init__(self, size: str = "nano", weights: str | None = None, threshold: float = 0.1,
+                 device: str | None = None):
         import rfdetr
+        kw = {"device": device} if device else {}     # default: the GPU if PyTorch sees one, else the CPU
         if weights:
             # Our own fine-tuned checkpoint (trusted: we trained it).
-            self.model = rfdetr.RFDETR.from_checkpoint(weights, trust_checkpoint=True)
+            self.model = rfdetr.RFDETR.from_checkpoint(weights, trust_checkpoint=True, **kw)
         else:
-            self.model = getattr(rfdetr, self.SIZES[size])()
+            self.model = getattr(rfdetr, self.SIZES[size])(**kw)
         self.threshold = threshold
         custom = getattr(getattr(self.model, "model", None), "class_names", None)
         if custom:
@@ -202,7 +204,16 @@ class RFDETRDetector:
             self.coco = True
 
     def __call__(self, frame_bgr: np.ndarray) -> Detections:
-        det = self.model.predict(frame_bgr[:, :, ::-1].copy(), threshold=self.threshold)
+        return self._convert(self.model.predict(frame_bgr[:, :, ::-1].copy(), threshold=self.threshold))
+
+    def detect_many(self, frames_bgr: list) -> list:
+        """Detect on several frames in one model call (one GPU batch). Same
+        results as calling the detector frame by frame, but faster on a GPU."""
+        out = self.model.predict([f[:, :, ::-1].copy() for f in frames_bgr], threshold=self.threshold)
+        out = out if isinstance(out, (list, tuple)) else [out]
+        return [self._convert(d) for d in out]
+
+    def _convert(self, det) -> Detections:
         xyxy, conf, cls = [], [], []
         for b, s, k in zip(det.xyxy, det.confidence, det.class_id):
             name = self.names.get(int(k), str(k))
@@ -232,5 +243,5 @@ class ReplayDetector:
 def build_detector(cfg: dict):
     kind = (cfg or {}).get("type", "rfdetr")
     if kind == "rfdetr":
-        return RFDETRDetector(cfg.get("size", "nano"), cfg.get("weights"), cfg.get("threshold", 0.1))
+        return RFDETRDetector(cfg.get("size", "nano"), cfg.get("weights"), cfg.get("threshold", 0.1), cfg.get("device"))
     raise ValueError(f"Unknown detector type {kind!r}")

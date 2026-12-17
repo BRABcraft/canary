@@ -24,6 +24,21 @@ def main(argv=None):
     s.add_argument("video"); s.add_argument("site"); s.add_argument("--out", required=True)
     s.add_argument("--start", type=float, default=0.0, help="start at this many seconds")
     s.add_argument("--max-seconds", type=float, help="only process this much video (for a quick test)")
+    s.add_argument("--batch", type=int, help="frames per detector call (1 on a CPU, 8 on a GPU)")
+
+    s = sub.add_parser("batch", help="process many videos; split the list across computers with --shard")
+    s.add_argument("inputs", nargs="+", help="video files and/or folders of videos, then the site file last")
+    s.add_argument("--out", required=True, help="folder for the run folders (one per video)")
+    s.add_argument("--shard", help="this computer's part, e.g. 1/3 (default: all videos)")
+    s.add_argument("--batch", type=int, help="frames per detector call (1 on a CPU, 8 on a GPU)")
+    s.add_argument("--analyze", action="store_true", help="also analyze each run (needs a calibrated site)")
+    s.add_argument("--max-seconds", type=float, help="only process this much of each video (quick test)")
+
+    s = sub.add_parser("batch-status", help="which videos are processed / pending")
+    s.add_argument("inputs", nargs="+"); s.add_argument("--out", required=True)
+    s.add_argument("--shards", type=int, default=1, help="number of computers, to show who has which video")
+
+    sub.add_parser("gpu-check", help="check the GPU and PyTorch build on this computer")
 
     s = sub.add_parser("analyze", help="tracks -> trajectories, counts, speeds, conflicts, report.md")
     s.add_argument("run"); s.add_argument("--site", help="defaults to the site.json inside the run folder")
@@ -69,9 +84,21 @@ def main(argv=None):
     elif a.cmd == "process":
         from .pipeline import process_video
         site = SiteConfig.load(a.site)
-        out = process_video(a.video, site, a.out, start_s=a.start, max_s=a.max_seconds)
+        out = process_video(a.video, site, a.out, start_s=a.start, max_s=a.max_seconds, batch=a.batch)
         site.save(Path(out) / "site.json")   # keep the exact settings used with the run
         print(f"Next: python -m canary analyze {out}")
+    elif a.cmd == "batch":
+        from .batch import run_batch
+        *videos, site_path = a.inputs
+        if not videos:
+            ap.error("give at least one video or folder, then the site file")
+        run_batch(videos, site_path, a.out, a.shard, a.batch, a.analyze, a.max_seconds)
+    elif a.cmd == "batch-status":
+        from .batch import status
+        status(a.inputs, a.out, a.shards)
+    elif a.cmd == "gpu-check":
+        from .batch import gpu_check
+        gpu_check()
     elif a.cmd == "analyze":
         from .analyze import analyze_run
         s = analyze_run(a.run, site_for(a.run, a.site))
