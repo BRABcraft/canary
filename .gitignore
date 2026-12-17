@@ -10,3 +10,7 @@ frames/
 *.MOV
 *.avi
 models/*.pt
+models/*.pth
+dataset/
+runs/miovision_test/
+*.coco.json

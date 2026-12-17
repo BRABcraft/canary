@@ -1,0 +1,19 @@
+{
+  "site_id": "miovision_dec2026",
+  "description": "City Miovision footage, Dec 4-10 2026 (MIOP000769). Road mask only; not calibrated yet.",
+  "image_points": [],
+  "world_points": [],
+  "world_points_are_latlon": false,
+  "image_size": [960, 540],
+  "camera_matrix": null,
+  "dist_coeffs": null,
+  "zones": {},
+  "process_fps": 5.0,
+  "min_px_per_m": 8.0,
+  "speed_limit_mph": null,
+  "session_start": null,
+  "detector": {"type": "rfdetr", "size": "nano", "weights": null, "threshold": 0.1},
+  "road_mask": [[[0, 540], [0, 345], [130, 300], [150, 265], [175, 200], [190, 168], [330, 170], [560, 170],
+                 [700, 167], [785, 162], [790, 195], [765, 205], [765, 340], [755, 540]]],
+  "static_filter": {"enabled": true, "min_age_s": 300.0, "min_presence": 0.8, "iou": 0.6, "forget_s": 15.0}
+}

@@ -16,7 +16,15 @@
     "type": "rfdetr",
     "size": "nano",
     "weights": null,
-    "threshold": 0.4
+    "threshold": 0.1
+  },
+  "road_mask": [],
+  "static_filter": {
+    "enabled": true,
+    "min_age_s": 300.0,
+    "min_presence": 0.8,
+    "iou": 0.6,
+    "forget_s": 15.0
   },
   "conflicts": {
     "ttc_s": 1.5,

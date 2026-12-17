@@ -81,6 +81,7 @@ python -m canary new-site sites\oceanlakes_main.json --speed-limit 45
 python -m canary calibrate videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json
 python -m canary scale     videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json
 python -m canary zones     videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json
+py -m canary mask          videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_main.json
 ```
 
 - **calibrate:** click 4–8 spots on the road surface that you can also find on
@@ -92,6 +93,10 @@ python -m canary zones     videos\oceanlakes_20261205_1600.mp4 sites\oceanlakes_
 - **zones:** draw one polygon per approach named `N`, `S`, `E`, `W` (the side the
   traffic comes from), plus crosswalks if you like (`XW_N`, ...). Turning
   movements come from these.
+- **mask:** outline every road surface (all lanes, the intersection box,
+  crosswalks). Leave out parking lots, signal heads, poles and sky. Boxes whose
+  bottom edge is outside the mask are ignored. Without a mask, parked cars and
+  signal heads reach the tracker.
 
 Then, for every video:
 
@@ -116,10 +121,15 @@ python -m canary review videos\oceanlakes_20261205_1600.mp4 runs\oceanlakes_2026
 
 ## Training the models
 
-**Detector fine-tune (after the first 2–3 sessions)**
+**Detector fine-tune (after the first 2–3 sessions).** Step-by-step guide,
+including labeling with pre-filled boxes: [TRAINING.md](TRAINING.md).
 1. `python -m canary frames videos\X.mp4 frames\X --every 10` saves about 400 frames per session.
 2. Upload them to Roboflow (free) or Label Studio and box every road user with these
-   class names: `pedestrian, cyclist, scooter, motorcycle, car, truck, bus`.
+   class names: `pedestrian, cyclist, scooter, motorcycle, car, truck, bus`, or the
+   detailed names listed in `ALIASES` in `canary/detect.py` (for example `pickup`,
+   `van`, `box_truck`, `tractor_trailer`, `school_bus`); detailed names count as
+   their CANARY type but keep the detail in the dataset. Box a vehicle towing a
+   trailer as **one** object (`car_with_trailer` or `tractor_trailer`).
    Include night, glare and crowded frames. Split train/valid/test **by session**,
    not by frame. Export as COCO JSON.
 3. In Colab (GPU), run `scripts/finetune_rfdetr.py --data <dataset>`. Download the best checkpoint to `models\`.
@@ -139,6 +149,28 @@ Always hold out a whole session (`--val-run`) that the model never trained on.
 `train-predictor` prints path error at 1, 2 and 3 s for the constant-velocity
 baseline vs PathLSTM. `eval-warning` reports warning recall, lead time,
 precision and false warnings per hour for both.
+
+## Detection and tracking settings (Dec 16, 2026 fixes)
+
+Three problems showed up when we ran CANARY on 8 hours of city Miovision footage:
+
+1. **The detector threshold hid boxes from ByteTrack.** The site default was 0.4,
+   so the tracker's second round (0.1-0.5 boxes that keep half-hidden road users
+   tracked) almost never ran; 89% of all boxes were in that band, mostly far-side
+   queues. The default is now `"threshold": 0.1`. Only boxes at 0.6+ can start a
+   new track, so this does not create false tracks. `process` warns if a site
+   file still uses a higher value.
+2. **Signal heads, the pole and parked cars were detected as vehicles.** Two
+   filters now run before tracking: the road mask above, and a static filter
+   (`"static_filter"` in the site file) that drops boxes that stay in the same
+   pixels for 5 minutes in 80% of frames. A stop-bar spot that empties for 15 s
+   starts over, so queued traffic is not dropped. `meta.json` lists the boxes it
+   learned (`static_boxes`) so you can check them.
+3. **One hidden car could be counted twice.** Trajectories used to be cut at any
+   gap over 0.6 s, and each piece became a separate road user. Now a gap the
+   tracker bridged with the same ID (up to 2.5 s, behind a bus or truck) is
+   interpolated, and a track is cut only for a longer gap or an impossible jump
+   (over 35 m/s).
 
 ## What the outputs mean
 
@@ -171,7 +203,7 @@ precision and false warnings per hour for both.
 
 ```
 canary/site.py          site file, homography (pixels <-> meters), zones
-canary/detect.py        RF-DETR detector, rider merging (person + bike = cyclist)
+canary/detect.py        RF-DETR detector, rider merging (person + bike = cyclist), road mask, static filter
 canary/track.py         our ByteTrack implementation (Kalman + two-stage matching)
 canary/pipeline.py      video -> tracks.csv (never writes video)
 canary/trajectories.py  tracks -> smoothed trajectories in meters
@@ -181,7 +213,7 @@ canary/risk.py          conflict rates, extreme-value estimate
 canary/analyze.py       runs steps 2-6, writes report.md
 canary/predict/         PathLSTM: dataset windows, model, training, early-warning scoring
 canary/synth.py         synthetic intersection for testing
-canary/tools.py         calibrate / zones / scale / frames / flag / review (OpenCV windows)
+canary/tools.py         calibrate / zones / mask / scale / frames / flag / review (OpenCV windows)
 canary/validate.py      compare with tallies, GPS runs and human flags
 scripts/                Colab fine-tuning and detector before/after test
 tests/                  pytest suite

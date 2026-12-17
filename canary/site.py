@@ -52,7 +52,21 @@ class SiteConfig:
     min_px_per_m: float = 8.0
     speed_limit_mph: float | None = None
     session_start: str | None = None   # "2026-12-02 16:00" (local clock), optional
-    detector: dict = field(default_factory=lambda: {"type": "rfdetr", "size": "nano", "weights": None, "threshold": 0.4})
+    # threshold = the LOWEST confidence passed to the tracker. Keep it at the
+    # tracker's `low` (0.1): ByteTrack's second matching round uses 0.1-0.5
+    # detections to keep road users tracked while half-hidden. Only detections
+    # at 0.6+ can start a new track, so the low floor does not add false tracks.
+    detector: dict = field(default_factory=lambda: {"type": "rfdetr", "size": "nano", "weights": None, "threshold": 0.1})
+    # Road mask: polygons (image pixels) covering the road surface. A detection
+    # whose bottom-center is outside every polygon is dropped (parked cars in
+    # lots, signal heads, poles). Empty = no mask. Draw with `canary mask`.
+    road_mask: list = field(default_factory=list)
+    # Drop detections that sit in the same pixels for minutes (signal heads,
+    # signs, parked cars). Stopped traffic at a red light moves within a cycle.
+    # An anchor unseen for forget_s starts over, so a stop-bar spot that empties
+    # each green never builds up age.
+    static_filter: dict = field(default_factory=lambda: {"enabled": True, "min_age_s": 300.0, "min_presence": 0.8,
+                                                         "iou": 0.6, "forget_s": 15.0})
     conflicts: ConflictSettings = field(default_factory=ConflictSettings)
 
     # ------------------------------------------------------------------ io

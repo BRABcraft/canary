@@ -16,6 +16,7 @@ def main(argv=None):
 
     for name, hlp in [("calibrate", "click ground points and enter their map positions"),
                       ("zones", "draw approach / crosswalk zones"),
+                      ("mask", "draw the road-surface mask (ignore parked cars, signal heads)"),
                       ("scale", "check calibration by measuring a lane dash")]:
         s = sub.add_parser(name, help=hlp); s.add_argument("video"); s.add_argument("site")
 
@@ -62,7 +63,7 @@ def main(argv=None):
     if a.cmd == "new-site":
         site = SiteConfig(site_id=Path(a.site).stem, description=a.description, speed_limit_mph=a.speed_limit)
         site.save(a.site); print(f"Created {a.site}. Next: canary calibrate <video> {a.site}")
-    elif a.cmd in ("calibrate", "zones", "scale"):
+    elif a.cmd in ("calibrate", "zones", "mask", "scale"):
         from . import tools
         getattr(tools, a.cmd)(a.video, a.site)
     elif a.cmd == "process":

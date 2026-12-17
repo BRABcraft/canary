@@ -2,6 +2,7 @@
 
 calibrate    click 4+ ground points on a frame, then type their map coordinates
 zones        draw named approach/crosswalk polygons on a frame
+mask         draw the road-surface mask (detections outside it are ignored)
 scale        click the two ends of a lane dash to check the calibration (should read ~10 ft)
 frames       save sample frames for labeling (detector fine-tuning)
 flag         watch video and press SPACE whenever you see a near-miss (human ground truth)
@@ -117,6 +118,30 @@ def zones(video: str, site_path: str) -> None:
             break
     site.save(site_path)
     print(f"Saved {len(site.zones)} zones to {site_path}")
+
+
+def mask(video: str, site_path: str) -> None:
+    """Draw polygons covering every road surface a road user can use: all
+    approach lanes, the intersection box, crosswalks and sidewalks you want
+    counted. Leave out parking lots, signal heads, poles and sky. Detections
+    whose bottom-center falls outside every polygon are ignored."""
+    site = SiteConfig.load(site_path)
+    frame = _first_frame(video)
+    polys = []
+    print("Outline the road surface. Several polygons are fine (one per leg, for example).")
+    while True:
+        poly = _click_points(frame, f"Road mask polygon {len(polys) + 1}: click corners, ENTER (ESC = stop)",
+                             "Click around a road area. ENTER to finish it.", closed=True)
+        if len(poly) < 3:
+            break
+        polys.append([[round(u, 1), round(v, 1)] for u, v in poly])
+        if input("  another polygon? [y/N] ").strip().lower() != "y":
+            break
+    if not polys:
+        print("No polygon drawn; mask unchanged."); return
+    site.road_mask = polys
+    site.save(site_path)
+    print(f"Saved a road mask with {len(polys)} polygon(s) to {site_path}")
 
 
 def scale(video: str, site_path: str) -> None:

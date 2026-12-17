@@ -31,7 +31,7 @@ def frame_quality(gray: np.ndarray, ref_small: np.ndarray | None):
 def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, detector=None,
                   start_s: float = 0.0, max_s: float | None = None, verbose: bool = True) -> Path:
     import cv2
-    from .detect import build_detector
+    from .detect import StaticFilter, build_detector, keep_on_road
     from .track import Tracker
 
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
@@ -49,6 +49,16 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
     fps = native_fps / stride
     detector = detector or build_detector(site.detector)
     tracker = Tracker(fps)
+    floor = (site.detector or {}).get("threshold", 0.1)
+    if floor > tracker.low + 1e-9:
+        print(f"WARNING: detector threshold {floor} is above the tracker's low-confidence floor {tracker.low}. "
+              f"ByteTrack's second round (used to keep half-hidden road users tracked) will only see "
+              f"{floor}-{tracker.high} detections. Set \"threshold\": {tracker.low} in the site file.")
+    static = StaticFilter.from_config(getattr(site, "static_filter", None))
+    road = getattr(site, "road_mask", None) or []
+    if not road and verbose:
+        print("Note: no road mask in the site file; boxes off the road (parked cars, signal heads) are kept. "
+              "Draw one with: python -m canary mask <video> <site>")
 
     first = int(start_s * native_fps)
     last = n_frames if max_s is None else min(n_frames or 10**12, first + int(max_s * native_fps))
@@ -68,14 +78,17 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
             if not ok:
                 break
             t = idx / native_fps
-            det = detector(frame)
+            det_raw = detector(frame)
+            det = static(keep_on_road(det_raw, road), t)
             for r in tracker.update(det):
-                r.update(frame=idx, t=round(t, 4)); rows.append(r)
+                r.update(frame=idx, t=round(t, 4))
+                rows.append(r)
             if processed % quality_every == 0:
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                 b, s, sh, small = frame_quality(gray, ref_small)
                 ref_small = small if ref_small is None else ref_small
-                qrows.append({"t": round(t, 3), "brightness": b, "sharpness": s, "shift_px": sh, "n_det": len(det)})
+                qrows.append({"t": round(t, 3), "brightness": b, "sharpness": s, "shift_px": sh,
+                              "n_det_raw": len(det_raw), "n_det": len(det)})
             processed += 1
             if verbose and processed % 200 == 0:
                 done = (idx - first) / max(1, (last - first))
@@ -91,7 +104,9 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
     meta = {"video": Path(video).name, "site_id": site.site_id, "native_fps": native_fps, "stride": stride,
             "fps": fps, "start_s": start_s, "duration_s": (idx - first) / native_fps,
             "frame_size": [width, height], "detector": site.detector,
-            "processed_frames": processed, "wall_time_s": round(time.time() - t0, 1)}
+            "processed_frames": processed, "wall_time_s": round(time.time() - t0, 1),
+            "road_mask_polygons": len(road), "static_suppressed": static.n_suppressed,
+            "static_boxes": [[round(float(v), 1) for v in b] for b in static.static_boxes()]}
     (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     if verbose:
         print(f"Wrote {len(rows)} track rows from {processed} frames to {out}")

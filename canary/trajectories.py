@@ -2,8 +2,15 @@
 
 Each tracked box contributes its bottom-center pixel (where the road user
 touches the road). The homography maps that point to road-plane meters. Tracks
-are cut at long gaps, resampled to a uniform time grid and smoothed with a
-Savitzky-Golay filter, which also gives velocity and acceleration.
+are resampled to a uniform time grid and smoothed with a Savitzky-Golay filter,
+which also gives velocity and acceleration.
+
+Gaps: when the tracker kept the same ID across a gap (a road user hidden behind
+a bus or truck for up to the tracker's lost window, 2 s by default), the gap is
+bridged by interpolation, so one road user stays one trajectory and is counted
+once. A gap is cut only if it is longer than `max_gap_s` or the jump across it
+would need an implausible speed (`max_gap_speed_mps`), which means the tracker
+probably joined two different road users.
 
 Known approximation: for vehicles the bottom-center of the box is the bumper
 edge nearest the camera, not the vehicle center. The offset is consistent
@@ -53,8 +60,22 @@ def smooth_segment(t: np.ndarray, xy: np.ndarray, dt: float, win_s: float = 0.9,
     return k, xs, ys, vx, vy, ax, ay, x, y
 
 
-def build_trajectories(tracks: pd.DataFrame, site: SiteConfig, fps: float, max_gap_s: float = 0.6,
-                       min_duration_s: float = 1.0, min_move_m: float = 2.0) -> pd.DataFrame:
+def split_points(t: np.ndarray, xy: np.ndarray, max_gap_s: float, max_gap_speed_mps: float) -> np.ndarray:
+    """Indices where a track must be cut: gaps longer than max_gap_s, or gaps
+    whose jump would need a speed above max_gap_speed_mps."""
+    dt = np.diff(t)
+    if len(dt) == 0:
+        return np.zeros(0, int)
+    jump = np.hypot(*np.diff(xy, axis=0).T)
+    gap = dt > 1.5 * np.median(dt)          # at least one missing frame
+    too_long = dt > max_gap_s
+    too_fast = gap & (jump / np.maximum(dt, 1e-6) > max_gap_speed_mps)
+    return np.flatnonzero(too_long | too_fast) + 1
+
+
+def build_trajectories(tracks: pd.DataFrame, site: SiteConfig, fps: float, max_gap_s: float = 2.5,
+                       min_duration_s: float = 1.0, min_move_m: float = 2.0,
+                       max_gap_speed_mps: float = 35.0) -> pd.DataFrame:
     if tracks.empty:
         return pd.DataFrame(columns=TRAJ_COLS)
     H = site.homography()
@@ -73,7 +94,7 @@ def build_trajectories(tracks: pd.DataFrame, site: SiteConfig, fps: float, max_g
         xy = g[["X", "Y"]].to_numpy(float)
         # drop duplicate timestamps (can happen after re-identification)
         keep = np.concatenate([[True], np.diff(t) > 1e-6]); t, xy = t[keep], xy[keep]
-        cuts = np.flatnonzero(np.diff(t) > max_gap_s) + 1
+        cuts = split_points(t, xy, max_gap_s, max_gap_speed_mps)
         for s, (a, b) in enumerate(zip(np.r_[0, cuts], np.r_[cuts, len(t)])):
             ts, ps = t[a:b], xy[a:b]
             if len(ts) < 5 or ts[-1] - ts[0] < min_duration_s:

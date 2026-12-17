@@ -135,3 +135,79 @@ def test_end_to_end_synthetic(tmp_path):
             assert (r / f).exists()
     rep = train([str(r1), str(r2)], str(tmp_path / "m.pt"), epochs=3, verbose=False)
     assert "ADE@1s_all" in rep["PathLSTM"]
+
+
+# ---------------------------------------------------------------- fixes, Dec 2026
+def test_detector_floor_reaches_bytetrack_second_round():
+    from canary.track import Tracker
+    tr = Tracker(fps=10.0)
+    assert SiteConfig().detector["threshold"] <= tr.low     # low-confidence boxes reach round 2
+    assert tr.new_track >= 0.6                              # but only confident boxes start tracks
+
+
+def test_road_mask_keeps_only_boxes_standing_on_the_road():
+    from canary.detect import keep_on_road
+    road = [[[0, 300], [800, 300], [800, 540], [0, 540]]]
+    d = Detections(np.array([[100, 350, 200, 420],      # car on the road
+                             [700, 100, 730, 200],      # signal head above the road
+                             [300, 150, 380, 220]], float),  # parked car in a lot
+                   np.array([0.9, 0.3, 0.8]), ["car", "car", "car"])
+    k = keep_on_road(d, road)
+    assert len(k) == 1 and k.xyxy[0, 0] == 100
+    assert len(keep_on_road(d, [])) == 3                 # no mask = keep everything
+
+
+def test_static_filter_learns_scenery_but_not_queued_traffic():
+    from canary.detect import StaticFilter
+    sf = StaticFilter(min_age_s=300, min_presence=0.8, forget_s=15)
+    head = [700.0, 100, 730, 200]                        # signal head, seen every frame
+    stop = [100.0, 350, 200, 420]                        # stop-bar spot: 60 s occupied, 30 s empty
+    kept_head, kept_stop = [], []
+    for i in range(10 * 600):                            # 10 minutes at 10 fps
+        t = i / 10
+        boxes = [head] + ([stop] if (t % 90) < 60 else [])
+        d = sf(Detections(np.array(boxes), np.full(len(boxes), 0.5), ["car"] * len(boxes)), t)
+        kept = [tuple(b) for b in d.xyxy.tolist()]
+        kept_head.append(tuple(head) in kept)
+        if (t % 90) < 60:
+            kept_stop.append(tuple(stop) in kept)
+    assert all(kept_head[:2990])                          # nothing suppressed before min_age_s
+    assert not any(kept_head[3100:])                      # then the signal head is dropped
+    assert all(kept_stop)                                 # queued cars are never dropped
+
+
+def _pixel_track(site, tid, xy, t):
+    H = site.homography()
+    uv = H.to_image(np.asarray(xy, float))
+    return pd.DataFrame({"frame": np.round(np.asarray(t) * 10).astype(int), "t": t, "track_id": tid, "cls": "car",
+                         "conf": 0.9, "x1": uv[:, 0] - 30, "y1": uv[:, 1] - 40, "x2": uv[:, 0] + 30, "y2": uv[:, 1]})
+
+
+def test_trajectory_bridges_an_occlusion_gap_instead_of_double_counting():
+    from canary.synth import demo_site
+    site = demo_site()
+    t = np.round(np.arange(0, 8, 0.1), 2)
+    xy = np.column_stack([-40 + 10 * t, np.zeros_like(t)])     # 10 m/s eastbound
+    hidden = (t > 3.0) & (t < 4.5)                              # behind a truck for 1.5 s
+    tracks = _pixel_track(site, 7, xy[~hidden], t[~hidden])
+    traj = build_trajectories(tracks, site, fps=10.0)
+    assert traj["track_id"].nunique() == 1                      # one car, one trajectory
+    assert traj["speed"].median() == pytest.approx(10, abs=0.5)
+
+
+def test_trajectory_still_splits_an_impossible_jump():
+    from canary.synth import demo_site
+    site = demo_site()
+    t1 = np.round(np.arange(0, 3, 0.1), 2); t2 = np.round(np.arange(4, 7, 0.1), 2)
+    a = np.column_stack([-40 + 10 * t1, np.zeros_like(t1)])
+    b = np.column_stack([np.zeros_like(t2), -40 + 10 * (t2 - 4)])   # a different car, 40+ m away 1 s later
+    tracks = pd.concat([_pixel_track(site, 9, a, t1), _pixel_track(site, 9, b, t2)])
+    traj = build_trajectories(tracks, site, fps=10.0)
+    assert traj["track_id"].nunique() == 2
+
+
+def test_detailed_label_aliases_map_to_canary_types():
+    from canary import ROAD_USER_CLASSES
+    from canary.detect import ALIASES
+    assert set(ALIASES.values()) <= set(ROAD_USER_CLASSES)
+    assert ALIASES["pickup"] == "car" and ALIASES["tractor_trailer"] == "truck" and ALIASES["school_bus"] == "bus"

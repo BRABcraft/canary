@@ -1,0 +1,13 @@
+measure,type,tier,count,per_hour,per_1000_users
+PET,vehicle-cyclist,mild,2,6.0,3.25
+PET,vehicle-cyclist,moderate,3,9.0,4.87
+PET,vehicle-cyclist,severe,2,6.0,3.25
+PET,vehicle-pedestrian,mild,19,57.0,30.84
+PET,vehicle-pedestrian,moderate,14,42.0,22.73
+PET,vehicle-pedestrian,severe,27,81.0,43.83
+PET,vehicle-vehicle,mild,129,387.0,209.42
+PET,vehicle-vehicle,moderate,142,426.0,230.52
+PET,vehicle-vehicle,severe,323,969.0,524.35
+TTC,vehicle-cyclist,ttc<=threshold,8,24.0,12.99
+TTC,vehicle-pedestrian,ttc<=threshold,15,45.0,24.35
+TTC,vehicle-vehicle,ttc<=threshold,594,1782.0,964.29
