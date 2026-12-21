@@ -14,3 +14,10 @@ models/*.pth
 dataset/
 runs/miovision_test/
 *.coco.json
+models/people_openvino/
+runs/final/
+labels/
+kernel.errors.txt
+
+# results page output (shows real people and vehicles)
+canary_results.html

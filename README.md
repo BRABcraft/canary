@@ -72,6 +72,62 @@ To rebuild on another computer: `py -3.12 -m venv .venv`, then install CPU torch
 **How much:** aim for 6–8 sites × 2–3 sessions. Include one busy arterial
 (~50,000 vehicles/day) and one local street (~2,000), with peak and off-peak hours.
 
+## Pedestrians, cyclists and motorcyclists (Dec 19, 2026)
+
+Our fine-tuned detector learned vehicles well but almost never saw a person (12
+labeled pedestrians, no cyclists). A second detector, RF-DETR nano with its
+original COCO weights, finds people and bikes. **`process` and `batch` now run it
+on each video right after the vehicles**, so one command gives both `tracks.csv`
+and `people.csv` (add `--no-people` for vehicles only). It runs on an NVIDIA card
+through PyTorch if there is one, and otherwise through OpenVINO on an Intel
+graphics chip or the CPU. For run folders made before this change:
+
+```powershell
+py -m canary people "D:\videos" sites\miovision_dec2026.json --runs runs\final
+```
+
+It looks at one packed picture set every 4 seconds, confirms each possible
+person, and follows only real ones at 5 frames a second (`canary/people.py`
+explains the steps). Each run folder gets `people.csv`, which `analyze` adds to
+the vehicle tracks by itself. Stop it any time; the same command continues where
+it left off. Keep the laptop plugged in: on battery the graphics chip slows down.
+
+Limits: someone in view for less than 4 seconds can be missed (`--every 2`
+finds more and takes about twice as long), and people who never move are dropped.
+
+## Speed (Dec 21, 2026)
+
+- **Overlapped steps.** While the detector works on one batch of frames, a second
+  thread reads the next frames from the video and a third tracks the batch before.
+  The output is byte-for-byte the same as running them one after another (tested on
+  real video and in `tests/test_pipeline.py`). The gain is largest on a GPU, where
+  the detector no longer waits for the CPU; on a CPU-only laptop it is small (about
+  3%). `--no-overlap` turns it off.
+- **Compiled detector.** RF-DETR's compiled predictor gives the same boxes about 7%
+  faster on a CPU, probably more on a GPU. If compiling fails (older PyTorch), CANARY
+  falls back to the plain model by itself. Set `"optimize": false` in the site
+  file's `detector` settings to turn it off.
+
+## Labeling tool and results page
+
+- `labeler/`: the one-file labeling tool (open `labeler/index.html` in Chrome or
+  Edge). Parts are now blocks of frames (part 2 of 4 = the second quarter), shown on
+  screen as a frame range; everyone must use the same "of" number.
+- `results_page/`: the scripts that built `canary_results.html` and the report
+  figures for the December 2026 study, with the order to run them in. The page
+  itself shows real people and vehicles and is never committed.
+
+## Weather
+
+Download real hourly weather from the nearest airport, then compare it with the results:
+
+```powershell
+py -m canary weather NTU 2026-12-04 2026-12-12 --out weather.csv
+```
+
+`NTU` is Oceana in Virginia Beach and `ORF` is Norfolk. A dry airport doesn't prove the road was
+dry, so check the pavement in the video too. Compare wet hours with dry ones at the same time of day.
+
 ## Processing a session
 
 Once per camera position (pick a frame where the road is visible):
@@ -211,11 +267,15 @@ canary/measures.py      movements, 15-minute counts, speeds
 canary/conflicts.py     PET, TTC (ellipse bodies), hard braking
 canary/risk.py          conflict rates, extreme-value estimate
 canary/analyze.py       runs steps 2-6, writes report.md
-canary/batch.py         many videos split across computers (--shard), gpu-check
+canary/batch.py         many videos split across computers (--shard), people search after each video, gpu-check
+canary/people.py        second detector for people walking and biking (OpenVINO or PyTorch)
+canary/weather.py       hourly airport weather lined up with clock hours
 canary/predict/         PathLSTM: dataset windows, model, training, early-warning scoring
 canary/synth.py         synthetic intersection for testing
 canary/tools.py         calibrate / zones / mask / scale / frames / flag / review (OpenCV windows)
 canary/validate.py      compare with tallies, GPS runs and human flags
 scripts/                fine-tuning (resumable, GPU-aware), pre-labeling, Label Studio -> COCO, detector test
+labeler/                one-file labeling tool (HTML + JS, works offline)
+results_page/           research scripts behind the results page and report figures (Dec 2026)
 tests/                  pytest suite
 ```

@@ -30,7 +30,7 @@ def frame_quality(gray: np.ndarray, ref_small: np.ndarray | None):
 
 def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, detector=None,
                   start_s: float = 0.0, max_s: float | None = None, verbose: bool = True,
-                  batch: int | None = None) -> Path:
+                  batch: int | None = None, overlap: bool = True) -> Path:
     import cv2
     from .detect import StaticFilter, build_detector, keep_on_road
     from .track import Tracker
@@ -72,12 +72,19 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
     # Frames per detector call: 1 on a CPU; 4-16 on a GPU ("batch" in the site's
     # "detector" settings, or --batch). Tracking still runs frame by frame, in order.
     batch = max(1, int(batch or (site.detector or {}).get("batch", 1)))
-    many = batch > 1 and hasattr(detector, "detect_many")
+    many = hasattr(detector, "detect_many")
     state = {"ref": None, "processed": 0}
-    buf = []   # (frame index, time, frame)
 
-    def flush():
-        dets = detector.detect_many([b[2] for b in buf]) if many else [detector(b[2]) for b in buf]
+    def detect(buf):
+        if many:
+            try:
+                return detector.detect_many([b[2] for b in buf], batch)
+            except TypeError:                          # a detector without the batch argument
+                return detector.detect_many([b[2] for b in buf])
+        return [detector(b[2]) for b in buf]
+
+    def post(buf, dets):
+        """Road mask, scenery filter, tracking and image quality, strictly in frame order."""
         for (fi, t, frame), det_raw in zip(buf, dets):
             det = static(keep_on_road(det_raw, road), t)
             for r in tracker.update(det):
@@ -95,23 +102,72 @@ def process_video(video: str | Path, site: SiteConfig, out_dir: str | Path, dete
                 el = time.time() - t0
                 eta = el / max(done, 1e-6) - el if last < 10**12 else float("nan")
                 print(f"  {t:8.1f}s video  {state['processed'] / el:5.1f} frames/s  ETA {eta / 60:5.1f} min", flush=True)
-        buf.clear()
 
-    idx = first
-    while idx < last:
-        ok = cap.grab()
-        if not ok:
-            break
-        if (idx - first) % stride == 0:
-            ok, frame = cap.retrieve()
-            if not ok:
+    def batches():
+        """Frames to process, `batch` at a time (every stride-th frame; the others are skipped undecoded)."""
+        idx, buf = first, []
+        while idx < last:
+            if not cap.grab():
                 break
-            buf.append((idx, idx / native_fps, frame))
-            if len(buf) >= batch:
-                flush()
-        idx += 1
-    if buf:
-        flush()
+            if (idx - first) % stride == 0:
+                ok, frame = cap.retrieve()
+                if not ok:
+                    break
+                buf.append((idx, idx / native_fps, frame))
+                if len(buf) >= batch:
+                    yield buf; buf = []
+            idx += 1
+        state["end"] = idx
+        if buf:
+            yield buf
+
+    if overlap:
+        # Three stages at once: reading video (thread), the detector (here) and tracking (thread).
+        # The detector waits less for the CPU work around it. Results are identical to overlap=False.
+        import queue
+        import threading
+        q_in, q_out, err = queue.Queue(maxsize=3), queue.Queue(maxsize=3), []
+
+        def reader():
+            try:
+                for b in batches():
+                    q_in.put(b)
+            except BaseException as e:
+                err.append(e)
+            q_in.put(None)
+
+        def writer():
+            while (item := q_out.get()) is not None:
+                if not err:
+                    try:
+                        post(*item)
+                    except BaseException as e:
+                        err.append(e)
+        th = [threading.Thread(target=reader, daemon=True), threading.Thread(target=writer, daemon=True)]
+        for x in th:
+            x.start()
+        ended = False
+        try:
+            while not err:
+                b = q_in.get()
+                if b is None:
+                    ended = True
+                    break
+                q_out.put((b, detect(b)))
+        except BaseException as e:                     # detector failed (or Ctrl+C): stop the other two cleanly
+            err.append(e)
+        finally:
+            while not ended:                           # let the reader finish so it is not left blocked
+                ended = q_in.get() is None
+            q_out.put(None)
+            for x in th:
+                x.join()
+        if err:
+            raise err[0]
+    else:
+        for b in batches():
+            post(b, detect(b))
+    idx = state.get("end", first)
     processed = state["processed"]
     cap.release()
 

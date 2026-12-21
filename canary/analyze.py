@@ -27,10 +27,23 @@ def quality_flags(q: pd.DataFrame) -> dict:
     }
 
 
+def load_tracks(run: Path) -> pd.DataFrame:
+    """Vehicle tracks, plus people.csv if `canary people` has been run. A rider
+    the main detector had tracked as a car is counted once, as a rider."""
+    tracks = pd.read_csv(run / "tracks.csv")
+    if not (run / "people.csv").exists():
+        return tracks
+    people = pd.read_csv(run / "people.csv")
+    if people.empty:
+        return tracks
+    tracks = tracks[~tracks["track_id"].isin(people["replaces"])]
+    return pd.concat([tracks, people[tracks.columns]], ignore_index=True)
+
+
 def analyze_run(run_dir: str | Path, site: SiteConfig) -> dict:
     run = Path(run_dir)
     meta = json.loads((run / "meta.json").read_text(encoding="utf-8"))
-    tracks = pd.read_csv(run / "tracks.csv")
+    tracks = load_tracks(run)
     quality = pd.read_csv(run / "quality.csv") if (run / "quality.csv").exists() and (run / "quality.csv").stat().st_size > 1 else pd.DataFrame()
     hours = meta["duration_s"] / 3600
 

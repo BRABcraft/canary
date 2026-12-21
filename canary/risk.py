@@ -63,3 +63,21 @@ def evt_pet(pet_values: np.ndarray, hours: float, u: float = 3.0, n_boot: int = 
                crash_equiv_per_hour=float(rate), ci90_low=float(lo), ci90_high=float(hi),
                note="Exploratory. Bounded tail (shape < 0) with endpoint above 0 s gives an estimate of 0.")
     return out
+
+
+def turn_margin_score(gaps_s, n_turns: int, full_s: float = 3.0) -> float:
+    """One number, 0-100, for how much time left-turning vehicles leave.
+
+    Every left turn earns credit: 100 if no other vehicle crossed its path within
+    `full_s` seconds, and proportionally less for a smaller gap (1.5 s of 3 s
+    earns 50, 0 s earns 0). The score is the average over all `n_turns` turns.
+    `gaps_s` holds the smallest gap of each turn that had one below `full_s`.
+
+    It is not calibrated against crashes. Use it to compare times or sites that
+    were measured the same way, not as a grade of how safe an intersection is."""
+    if n_turns <= 0:
+        return float("nan")
+    g = np.clip(np.asarray(gaps_s, float), 0, full_s)
+    if len(g) > n_turns:
+        raise ValueError("more gaps than turns: give one (smallest) gap per turn")
+    return float(100 * (1 - (1 - g / full_s).sum() / n_turns))

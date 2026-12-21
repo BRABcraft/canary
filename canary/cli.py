@@ -25,6 +25,9 @@ def main(argv=None):
     s.add_argument("--start", type=float, default=0.0, help="start at this many seconds")
     s.add_argument("--max-seconds", type=float, help="only process this much video (for a quick test)")
     s.add_argument("--batch", type=int, help="frames per detector call (1 on a CPU, 8 on a GPU)")
+    s.add_argument("--no-people", action="store_true", help="vehicles only: skip the search for people walking and biking")
+    s.add_argument("--people-every", type=float, default=4.0, help="seconds between people looks (smaller finds more, takes longer)")
+    s.add_argument("--no-overlap", action="store_true", help="read, detect and track one after another (slower; for debugging)")
 
     s = sub.add_parser("batch", help="process many videos; split the list across computers with --shard")
     s.add_argument("inputs", nargs="+", help="video files and/or folders of videos, then the site file last")
@@ -33,10 +36,25 @@ def main(argv=None):
     s.add_argument("--batch", type=int, help="frames per detector call (1 on a CPU, 8 on a GPU)")
     s.add_argument("--analyze", action="store_true", help="also analyze each run (needs a calibrated site)")
     s.add_argument("--max-seconds", type=float, help="only process this much of each video (quick test)")
+    s.add_argument("--no-people", action="store_true", help="vehicles only: skip the search for people walking and biking")
+    s.add_argument("--people-every", type=float, default=4.0, help="seconds between people looks (smaller finds more, takes longer)")
+    s.add_argument("--no-overlap", action="store_true", help="read, detect and track one after another (slower; for debugging)")
 
     s = sub.add_parser("batch-status", help="which videos are processed / pending")
     s.add_argument("inputs", nargs="+"); s.add_argument("--out", required=True)
     s.add_argument("--shards", type=int, default=1, help="number of computers, to show who has which video")
+
+    s = sub.add_parser("people", help="find pedestrians, cyclists and motorcyclists in videos already processed")
+    s.add_argument("inputs", nargs="+", help="video files and/or folders of videos, then the site file last")
+    s.add_argument("--runs", required=True, help="folder of finished run folders (from `batch`), one per video")
+    s.add_argument("--every", type=float, default=4.0, help="seconds between looks; smaller finds more, takes longer")
+    s.add_argument("--device", help="GPU or CPU (default: the Intel graphics chip if there is one)")
+    s.add_argument("--max-videos", type=int, help="stop after this many (for a speed test)")
+
+    s = sub.add_parser("weather", help="download real hourly weather from an airport station")
+    s.add_argument("station", help="station code, e.g. NTU (Oceana, Virginia Beach) or ORF (Norfolk)")
+    s.add_argument("start", help="first day, YYYY-MM-DD"); s.add_argument("end", help="day after the last day")
+    s.add_argument("--out", default="weather.csv"); s.add_argument("--tz", default="America/New_York")
 
     sub.add_parser("gpu-check", help="check the GPU and PyTorch build on this computer")
 
@@ -84,18 +102,33 @@ def main(argv=None):
     elif a.cmd == "process":
         from .pipeline import process_video
         site = SiteConfig.load(a.site)
-        out = process_video(a.video, site, a.out, start_s=a.start, max_s=a.max_seconds, batch=a.batch)
+        out = process_video(a.video, site, a.out, start_s=a.start, max_s=a.max_seconds, batch=a.batch,
+                            overlap=not a.no_overlap)
         site.save(Path(out) / "site.json")   # keep the exact settings used with the run
+        if not a.no_people and a.start == 0:
+            from .batch import add_people
+            add_people(a.video, site, out, a.people_every, max_s=a.max_seconds)
         print(f"Next: python -m canary analyze {out}")
     elif a.cmd == "batch":
         from .batch import run_batch
         *videos, site_path = a.inputs
         if not videos:
             ap.error("give at least one video or folder, then the site file")
-        run_batch(videos, site_path, a.out, a.shard, a.batch, a.analyze, a.max_seconds)
+        run_batch(videos, site_path, a.out, a.shard, a.batch, a.analyze, a.max_seconds,
+                  people=not a.no_people, people_every=a.people_every, overlap=not a.no_overlap)
     elif a.cmd == "batch-status":
         from .batch import status
         status(a.inputs, a.out, a.shards)
+    elif a.cmd == "weather":
+        from .weather import fetch, hourly
+        w = hourly(fetch(a.station, a.start, a.end, a.tz)); w.to_csv(a.out)
+        print(f"{len(w)} hours, {int((w.rain_in >= .01).sum())} with measurable rain. Saved to {a.out}")
+    elif a.cmd == "people":
+        from .people import run_people
+        *videos, site_path = a.inputs
+        if not videos:
+            ap.error("give at least one video or folder, then the site file")
+        run_people(videos, site_path, a.runs, a.every, a.device, a.max_videos)
     elif a.cmd == "gpu-check":
         from .batch import gpu_check
         gpu_check()

@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CANARY labeler</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#16181d; --panel:#1f232b; --line:#323844; --text:#e6e8ec; --muted:#9aa3b2; --accent:#4c8dff; --done:#3fb27f; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display:flex; height:100%; }
+  #side { width:300px; min-width:300px; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; overflow-y:auto; }
+  #side section { padding:10px 12px; border-bottom:1px solid var(--line); }
+  #side h2 { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 6px; font-weight:600; }
+  button, select, input[type=text], input[type=number] { background:#2a2f39; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  label.file { display:inline-block; background:#2a2f39; border:1px solid var(--line); border-radius:6px; padding:5px 8px; cursor:pointer; margin:0 4px 4px 0; }
+  label.file:hover { border-color:var(--accent); } label.file input { display:none; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
+  .muted { color:var(--muted); }
+  #classes { display:grid; grid-template-columns:1fr; gap:2px; }
+  .cls { display:flex; align-items:center; gap:6px; padding:3px 6px; border-radius:5px; cursor:pointer; border:1px solid transparent; }
+  .cls:hover { background:#2a2f39; } .cls.active { border-color:var(--accent); background:#243049; }
+  .cls .key { font:600 11px ui-monospace, Consolas, monospace; background:#2a2f39; border:1px solid var(--line); border-radius:4px; min-width:20px; text-align:center; padding:0 4px; }
+  .cls .sw { width:10px; height:10px; border-radius:2px; }
+  .cls .n { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #progress { height:6px; background:#2a2f39; border-radius:3px; overflow:hidden; margin:4px 0; }
+  #progress div { height:100%; background:var(--done); width:0; }
+  #main { flex:1; position:relative; overflow:hidden; }
+  #cv { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; }
+  #top { position:absolute; left:10px; top:8px; right:10px; display:flex; gap:10px; align-items:center; pointer-events:none; }
+  #top .pill { background:rgba(20,22,27,.85); border:1px solid var(--line); border-radius:12px; padding:3px 10px; pointer-events:auto; }
+  #status.done { color:var(--done); }
+  #empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); text-align:center; padding:40px; }
+  kbd { font:600 11px ui-monospace, Consolas, monospace; background:#2a2f39; border:1px solid var(--line); border-radius:4px; padding:0 4px; }
+  #help td { padding:1px 6px 1px 0; vertical-align:top; }
+  #toast { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); background:#2a2f39; border:1px solid var(--line); padding:6px 12px; border-radius:8px; opacity:0; transition:opacity .2s; pointer-events:none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <section>
+      <h2>1. Load</h2>
+      <label class="file">Frames folder<input id="inFolder" type="file" webkitdirectory multiple></label>
+      <label class="file">Tasks or export JSON<input id="inJson" type="file" accept=".json" multiple></label>
+      <div class="row muted" id="loaded">Nothing loaded yet.</div>
+      <div class="row"><span class="muted">Image path prefix</span>
+        <input id="prefix" type="text" value="frames/round1/" style="width:130px" title="Used only for frames that are not in a tasks file"></div>
+    </section>
+    <section>
+      <h2>2. Your part</h2>
+      <div class="row">
+        <span>Labeler</span><input id="who" type="text" placeholder="your name" style="width:110px">
+      </div>
+      <div class="row">
+        <span>Part</span><input id="partK" type="number" min="1" value="1" style="width:52px">
+        <span>of</span><input id="partN" type="number" min="1" value="1" style="width:52px">
+      </div>
+      <div class="muted" id="partRange">With 4 people, each picks a different part 1-4 of 4. Everyone must use the same "of" number.</div>
+    </section>
+    <section>
+      <h2>Progress</h2>
+      <div id="progText" class="muted">0 / 0 frames done</div>
+      <div id="progress"><div></div></div>
+      <div class="row" style="margin-top:6px">
+        <button id="btnPrev" title="Previous frame (←)">◀</button>
+        <button id="btnNext" title="Next frame (→)">▶</button>
+        <button id="btnTodo" title="Next unfinished frame (N)">Next unfinished</button>
+      </div>
+    </section>
+    <section>
+      <h2>Classes (press key = set class)</h2>
+      <div id="classes"></div>
+    </section>
+    <section>
+      <h2>Pre-labels</h2>
+      <div class="row"><span>Hide below</span>
+        <input id="thr" type="range" min="0.3" max="0.9" step="0.05" value="0.4" style="flex:1">
+        <span id="thrVal">0.40</span></div>
+      <div class="muted">Unconfirmed pre-labels below this confidence are hidden and are not saved. Touching a box confirms it.</div>
+    </section>
+    <section>
+      <h2>3. Save</h2>
+      <div class="row">
+        <button id="btnExport" class="primary">Export finished frames</button>
+      </div>
+      <div class="muted">Work is also saved automatically in this browser. Export gives the JSON for <code>ls_to_coco.py</code>.</div>
+    </section>
+    <section id="help">
+      <h2>Keys</h2>
+      <table>
+        <tr><td><kbd>Enter</kbd> / <kbd>Space</kbd></td><td>frame is correct: save, go to next unfinished</td></tr>
+        <tr><td>drag on empty road</td><td>draw a box (current class)</td></tr>
+        <tr><td><kbd>Shift</kbd>+drag</td><td>draw even on top of a box</td></tr>
+        <tr><td>click box</td><td>select; drag to move, corners to resize</td></tr>
+        <tr><td><kbd>1</kbd>-<kbd>0</kbd> <kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd><kbd>R</kbd></td><td>class of selected box (and of new boxes)</td></tr>
+        <tr><td><kbd>Del</kbd> / <kbd>X</kbd></td><td>delete selected box</td></tr>
+        <tr><td><kbd>Tab</kbd></td><td>select next box (left to right)</td></tr>
+        <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>undo</td></tr>
+        <tr><td><kbd>→</kbd> <kbd>←</kbd> / <kbd>N</kbd></td><td>next / previous / next unfinished</td></tr>
+        <tr><td>wheel, right-drag</td><td>zoom, pan; <kbd>F</kbd> fits the image</td></tr>
+        <tr><td>hold <kbd>H</kbd></td><td>hide boxes to see the road</td></tr>
+        <tr><td><kbd>U</kbd></td><td>mark frame unfinished again</td></tr>
+      </table>
+    </section>
+  </div>
+  <div id="main">
+    <canvas id="cv"></canvas>
+    <div id="top">
+      <span class="pill" id="fname">-</span>
+      <span class="pill" id="status">-</span>
+      <span class="pill" id="curcls">-</span>
+    </div>
+    <div id="empty">Load the frames folder and the tasks JSON from your friend<br>(frames\round1 and frames\round1_tasks.json), or a previous export to continue.</div>
+    <div id="toast"></div>
+  </div>
+</div>
+<script>
+"use strict";
+// ---------------------------------------------------------------- classes
+// Same names as the Label Studio config in TRAINING.md and the ALIASES in canary/detect.py.
+const CLASSES = ["car","pickup","van","motorcycle","bus","school_bus","box_truck","single_unit_truck",
+                 "tractor_trailer","car_with_trailer","truck","cyclist","pedestrian","scooter"];
+const KEYS = ["1","2","3","4","5","6","7","8","9","0","q","w","e","r"];
+const COLORS = ["#4c8dff","#36c5f0","#2eb67d","#9b6bff","#ff9f1a","#ffd400","#ff5c5c","#e8590c",
+                "#d6336c","#20c997","#ff8787","#74c0fc","#f783ac","#a9e34b"];
+const colorOf = c => COLORS[Math.max(0, CLASSES.indexOf(c))] || "#ffffff";
+
+// ---------------------------------------------------------------- state
+const S = {
+  frames: [],          // {name, file, url, image, w, h, boxes:[], done, preds:[]}
+  byName: new Map(),
+  view: [],            // indexes of frames in this labeler's part
+  cur: -1,             // position in view
+  sel: -1,             // selected box index
+  cls: "car",          // class for new boxes
+  thr: 0.4,
+  project: "canary",
+  undo: [],
+  img: null, imgFor: null,
+  scale: 1, ox: 0, oy: 0,
+  hide: false,
+};
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.opacity = 1; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.opacity = 0, 1800); }
+const base = p => p.split(/[\\/]/).pop();
+function imageFromTask(t) {
+  const img = (t.data && t.data.image) || "";
+  const m = img.match(/[?&]d=([^&]+)/);
+  return { path: img, rel: m ? decodeURIComponent(m[1]) : null, name: base(m ? decodeURIComponent(m[1]) : img) };
+}
+function frame(name) {
+  let f = S.byName.get(name);
+  if (!f) { f = { name, file: null, url: null, image: null, w: 0, h: 0, boxes: [], preds: [], done: false, loaded: false }; S.frames.push(f); S.byName.set(name, f); }
+  return f;
+}
+function resultToBoxes(result, fromPred) {
+  const out = [];
+  for (const r of result || []) {
+    if (r.type !== "rectanglelabels" || !r.value) continue;
+    const W = r.original_width, H = r.original_height, v = r.value;
+    out.push({ cls: (v.rectanglelabels || ["car"])[0], x1: v.x * W / 100, y1: v.y * H / 100,
+               x2: (v.x + v.width) * W / 100, y2: (v.y + v.height) * H / 100,
+               conf: fromPred && r.score != null ? r.score : null, w: W, h: H });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- loading
+$("inFolder").addEventListener("change", e => {
+  let n = 0;
+  for (const file of e.target.files) {
+    if (!/\.(jpe?g|png)$/i.test(file.name)) continue;
+    frame(file.name).file = file; n++;
+  }
+  afterLoad(`${n} images`);
+  e.target.value = "";
+});
+$("inJson").addEventListener("change", async e => {
+  let tasks = 0, ann = 0;
+  for (const file of e.target.files) {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data)) { toast(`${file.name}: not a Label Studio task list`); continue; }
+    if (S.project === "canary") S.project = file.name.replace(/(_part\d+)?(_tasks|_export.*)?\.json$/, "");
+    for (const t of data) { ann += loadTask(t); tasks++; }
+  }
+  afterLoad(`${tasks} tasks (${ann} already labeled)`);
+  e.target.value = "";
+});
+function loadTask(t) {
+  const im = imageFromTask(t);
+  const f = frame(im.name);
+  f.image = im.path;
+  const preds = dedupe((t.predictions || []).flatMap(p => resultToBoxes(p.result, true)));
+  if (preds.length) f.preds = preds;
+  const anns = (t.annotations || []).filter(a => !a.was_cancelled);
+  if (anns.length) {
+    f.boxes = resultToBoxes(anns[anns.length - 1].result, false);
+    f.done = true;
+    if (f.boxes[0]) { f.w = f.boxes[0].w; f.h = f.boxes[0].h; }
+    return 1;
+  }
+  if (!f.done && !f.boxes.length && preds.length) f.boxes = preds.map(b => ({ ...b }));
+  return 0;
+}
+function iou(a, b) {
+  const ix = Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)), iy = Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+  const i = ix * iy, u = (a.x2 - a.x1) * (a.y2 - a.y1) + (b.x2 - b.x1) * (b.y2 - b.y1) - i;
+  return u > 0 ? i / u : 0;
+}
+// The model often puts two boxes of different classes on one vehicle (car + truck).
+// Keep only the more confident one, so nobody has to delete the copy by hand.
+function dedupe(boxes) {
+  const out = [];
+  for (const b of [...boxes].sort((p, q) => (q.conf || 0) - (p.conf || 0)))
+    if (!out.some(k => iou(k, b) > 0.8)) out.push(b);
+  return out;
+}
+function afterLoad(what) {
+  restoreLocal();
+  S.frames.sort((a, b) => a.name < b.name ? -1 : 1);
+  const withImg = S.frames.filter(f => f.file || f.url).length;
+  $("loaded").textContent = `${S.frames.length} frames listed, ${withImg} with images. Last: ${what}.`;
+  rebuildView();
+  if (S.cur < 0 && S.view.length) go(firstTodo(0));
+  else draw();
+}
+async function serverLoad() {
+  // Optional: page served over http from the canary folder, e.g. labeler/index.html?tasks=frames/round1_tasks.json
+  const q = new URLSearchParams(location.search).get("tasks");
+  if (!q || !location.protocol.startsWith("http")) return;
+  const data = await (await fetch("/" + q)).json();
+  S.project = base(q).replace(/(_tasks|_export.*)?\.json$/, "");
+  for (const t of data) { loadTask(t); const im = imageFromTask(t); if (im.rel) frame(im.name).url = "/" + im.rel; }
+  afterLoad(`${data.length} tasks from ${q}`);
+}
+
+// ---------------------------------------------------------------- saving
+const LS = () => "canary-labeler:" + S.project;
+function saveLocal() {
+  const out = {};
+  for (const f of S.frames) if (f.done || f.edited) out[f.name] = { done: f.done, w: f.w, h: f.h, image: f.image,
+    boxes: f.boxes.map(b => ({ cls: b.cls, x1: +b.x1.toFixed(1), y1: +b.y1.toFixed(1), x2: +b.x2.toFixed(1), y2: +b.y2.toFixed(1), conf: b.conf })) };
+  try { localStorage.setItem(LS(), JSON.stringify(out)); } catch (e) { toast("Browser storage full: export now"); }
+}
+function restoreLocal() {
+  let saved; try { saved = JSON.parse(localStorage.getItem(LS()) || "{}"); } catch { saved = {}; }
+  for (const [name, s] of Object.entries(saved)) {
+    const f = frame(name);
+    if (f.done && !s.done) continue;
+    f.boxes = s.boxes; f.done = s.done; f.edited = true; f.w = s.w || f.w; f.h = s.h || f.h; f.image = f.image || s.image;
+  }
+}
+function exportJson() {
+  const who = $("who").value.trim() || "labeler";
+  const prefix = $("prefix").value.trim().replace(/\\/g, "/");
+  const tasks = [];
+  for (const f of S.frames) {
+    if (!f.done) continue;
+    const W = f.w, H = f.h;
+    if (!W || !H) continue;
+    const img = f.image || `/data/local-files/?d=${prefix}${f.name}`;
+    tasks.push({ data: { image: img }, annotations: [{ completed_by: who, was_cancelled: false,
+      result: visibleBoxes(f).map((b, i) => ({ id: `b${i}`, type: "rectanglelabels", from_name: "label", to_name: "image",
+        original_width: W, original_height: H, image_rotation: 0,
+        value: { x: 100 * b.x1 / W, y: 100 * b.y1 / H, width: 100 * (b.x2 - b.x1) / W, height: 100 * (b.y2 - b.y1) / H,
+                 rotation: 0, rectanglelabels: [b.cls] } })) }] });
+  }
+  const blob = new Blob([JSON.stringify(tasks)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = `${S.project}_export_${who.replace(/\W+/g, "_")}.json`; a.click();
+  toast(`Exported ${tasks.length} finished frames`);
+}
+
+// ---------------------------------------------------------------- navigation
+function rebuildView() {
+  const n = Math.max(1, +$("partN").value || 1), k = Math.min(n, Math.max(1, +$("partK").value || 1));
+  const keep = S.view[S.cur];
+  // one block of frames per part (part 2 of 4 = the second quarter), so parts never overlap
+  // as long as everyone uses the same "of" number
+  const a = Math.floor(S.frames.length * (k - 1) / n), b = Math.floor(S.frames.length * k / n);
+  S.view = S.frames.map((f, i) => i).slice(a, b);
+  $("partRange").textContent = S.frames.length
+    ? `Part ${k} of ${n} = frames ${a + 1} to ${b} of ${S.frames.length}. Everyone must use the same "of" number.`
+    : `With 4 people, each picks a different part 1-4 of 4. Everyone must use the same "of" number.`;
+  S.cur = keep != null && S.view.length ? Math.max(0, S.view.indexOf(keep)) : -1;
+  updateProgress();
+}
+function firstTodo(from) {
+  for (let j = 0; j < S.view.length; j++) { const p = (from + j) % S.view.length; if (!S.frames[S.view[p]].done) return p; }
+  return from;
+}
+const curFrame = () => S.cur >= 0 ? S.frames[S.view[S.cur]] : null;
+function go(pos) {
+  if (!S.view.length) return;
+  S.cur = (pos + S.view.length) % S.view.length; S.sel = -1; S.undo = [];
+  loadImage(curFrame()).then(() => { fit(); draw(); });
+  preload(S.cur + 1);
+  updateProgress(); draw();
+}
+const urls = new Map();
+function srcOf(f) {
+  if (f.url) return f.url;
+  if (!f.file) return null;
+  if (!urls.has(f.name)) urls.set(f.name, URL.createObjectURL(f.file));
+  return urls.get(f.name);
+}
+function loadImage(f) {
+  return new Promise(res => {
+    const src = f && srcOf(f);
+    if (!src) { S.img = null; S.imgFor = f; return res(); }
+    const im = new Image();
+    im.onload = () => { if (curFrame() === f) { S.img = im; S.imgFor = f; } f.w = im.naturalWidth; f.h = im.naturalHeight; res(); };
+    im.onerror = () => { S.img = null; res(); };
+    im.src = src;
+  });
+}
+function preload(pos) { const f = S.frames[S.view[(pos + S.view.length) % S.view.length]]; const s = f && srcOf(f); if (s) new Image().src = s; }
+function updateProgress() {
+  const done = S.view.filter(i => S.frames[i].done).length;
+  $("progText").textContent = `${done} / ${S.view.length} frames done in this part (${S.frames.filter(f => f.done).length} total)`;
+  $("progress").firstElementChild.style.width = S.view.length ? `${100 * done / S.view.length}%` : 0;
+}
+function submit() {
+  const f = curFrame(); if (!f) return;
+  if (!f.w) { toast("This frame's image is not loaded"); return; }
+  f.boxes = visibleBoxes(f).map(b => ({ ...b, conf: null }));   // hidden low-confidence pre-labels are dropped
+  f.done = true; f.edited = true; saveLocal();
+  go(firstTodo(S.cur + 1));
+}
+
+// ---------------------------------------------------------------- boxes
+const visibleBoxes = f => f.boxes.filter(b => b.conf == null || b.conf >= S.thr);
+function pushUndo() { const f = curFrame(); if (f) { S.undo.push(JSON.stringify(f.boxes)); if (S.undo.length > 100) S.undo.shift(); } }
+function touched(f) { f.edited = true; saveLocal(); renderClasses(); draw(); }
+function selectedBox() { const f = curFrame(); return f && S.sel >= 0 ? f.boxes[S.sel] : null; }
+function setClass(c) {
+  S.cls = c;
+  const b = selectedBox();
+  if (b) { pushUndo(); b.cls = c; b.conf = null; touched(curFrame()); }
+  renderClasses(); draw();
+}
+function deleteSel() {
+  const f = curFrame(); if (!f || S.sel < 0) return;
+  pushUndo(); f.boxes.splice(S.sel, 1); S.sel = -1; touched(f);
+}
+function cycleSel(dir) {
+  const f = curFrame(); if (!f) return;
+  const vis = f.boxes.map((b, i) => [b, i]).filter(([b]) => b.conf == null || b.conf >= S.thr).sort((a, b) => a[0].x1 - b[0].x1);
+  if (!vis.length) return;
+  const at = vis.findIndex(([, i]) => i === S.sel);
+  S.sel = vis[(at + dir + vis.length) % vis.length][1];
+  const b = f.boxes[S.sel]; S.cls = b.cls; renderClasses(); draw();
+}
+
+// ---------------------------------------------------------------- view
+function resize() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = r.width * d; cv.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0); draw();
+}
+function fit() {
+  const f = curFrame(); if (!f || !f.w) return;
+  const r = cv.getBoundingClientRect();
+  S.scale = Math.min((r.width - 20) / f.w, (r.height - 50) / f.h);
+  S.ox = (r.width - f.w * S.scale) / 2; S.oy = 40 + (r.height - 40 - f.h * S.scale) / 2;
+}
+const toImg = (x, y) => [(x - S.ox) / S.scale, (y - S.oy) / S.scale];
+const toScr = (x, y) => [x * S.scale + S.ox, y * S.scale + S.oy];
+
+function draw() {
+  const r = cv.getBoundingClientRect();
+  ctx.clearRect(0, 0, r.width, r.height);
+  const f = curFrame();
+  $("empty").style.display = f ? "none" : "flex";
+  if (!f) return;
+  $("fname").textContent = `${S.cur + 1} / ${S.view.length}   ${f.name}`;
+  const st = $("status"); st.textContent = f.done ? "done" : "to do"; st.className = "pill" + (f.done ? " done" : "");
+  $("curcls").innerHTML = `new boxes: <b style="color:${colorOf(S.cls)}">${S.cls}</b>`;
+  if (S.img && S.imgFor === f) ctx.drawImage(S.img, S.ox, S.oy, f.w * S.scale, f.h * S.scale);
+  else { ctx.fillStyle = "#9aa3b2"; ctx.fillText(f.file || f.url ? "loading..." : "Image not loaded: pick the frames folder", 20, 70); }
+  if (S.hide) return;
+  f.boxes.forEach((b, i) => {
+    if (b.conf != null && b.conf < S.thr) return;
+    const [x1, y1] = toScr(b.x1, b.y1), [x2, y2] = toScr(b.x2, b.y2);
+    const c = colorOf(b.cls), sel = i === S.sel, pre = b.conf != null;
+    ctx.lineWidth = sel ? 2.5 : 1.5; ctx.strokeStyle = c;
+    ctx.setLineDash(pre ? [5, 3] : []); ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.setLineDash([]);
+    if (sel) { ctx.fillStyle = c + "22"; ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+      ctx.fillStyle = c; for (const [hx, hy] of [[x1, y1], [x2, y1], [x1, y2], [x2, y2]]) ctx.fillRect(hx - 4, hy - 4, 8, 8); }
+    if (sel || (x2 - x1) > 34) {
+      const txt = b.cls + (pre ? ` ${b.conf.toFixed(2)}` : "");
+      ctx.font = "11px system-ui"; const w = ctx.measureText(txt).width + 6;
+      ctx.fillStyle = c; ctx.fillRect(x1, y1 - 14, w, 14); ctx.fillStyle = "#000"; ctx.fillText(txt, x1 + 3, y1 - 3);
+    }
+  });
+  if (drag && drag.mode === "draw") {
+    const [x1, y1] = toScr(drag.x0, drag.y0), [x2, y2] = toScr(drag.x, drag.y);
+    ctx.strokeStyle = colorOf(S.cls); ctx.lineWidth = 1.5; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+  }
+}
+
+// ---------------------------------------------------------------- mouse
+let drag = null;
+function hit(f, x, y) {
+  let best = -1, area = Infinity;
+  f.boxes.forEach((b, i) => {
+    if (b.conf != null && b.conf < S.thr) return;
+    const pad = 3 / S.scale;
+    if (x >= b.x1 - pad && x <= b.x2 + pad && y >= b.y1 - pad && y <= b.y2 + pad) {
+      const a = (b.x2 - b.x1) * (b.y2 - b.y1); if (a < area) { area = a; best = i; }
+    }
+  });
+  return best;
+}
+function handleAt(b, sx, sy) {
+  const corners = [["x1", "y1"], ["x2", "y1"], ["x1", "y2"], ["x2", "y2"]];
+  for (const [cx, cy] of corners) { const [hx, hy] = toScr(b[cx], b[cy]); if (Math.abs(hx - sx) < 8 && Math.abs(hy - sy) < 8) return [cx, cy]; }
+  return null;
+}
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousedown", e => {
+  const f = curFrame(); if (!f) return;
+  const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const [x, y] = toImg(sx, sy);
+  if (e.button === 2 || e.button === 1) { drag = { mode: "pan", sx, sy, ox: S.ox, oy: S.oy }; return; }
+  if (!e.shiftKey && S.sel >= 0) {
+    const h = handleAt(f.boxes[S.sel], sx, sy);
+    if (h) { pushUndo(); drag = { mode: "resize", h }; return; }
+  }
+  const i = e.shiftKey ? -1 : hit(f, x, y);
+  if (i >= 0) {
+    S.sel = i; S.cls = f.boxes[i].cls; pushUndo();
+    drag = { mode: "move", x, y, b: { ...f.boxes[i] }, moved: false }; renderClasses(); draw(); return;
+  }
+  S.sel = -1; drag = { mode: "draw", x0: x, y0: y, x, y }; draw();
+});
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const f = curFrame(); const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const [x, y] = toImg(sx, sy);
+  const cl = (v, m) => Math.max(0, Math.min(m, v));
+  if (drag.mode === "pan") { S.ox = drag.ox + sx - drag.sx; S.oy = drag.oy + sy - drag.sy; }
+  else if (drag.mode === "draw") { drag.x = cl(x, f.w); drag.y = cl(y, f.h); }
+  else if (drag.mode === "move") {
+    const b = f.boxes[S.sel], dx = x - drag.x, dy = y - drag.y;
+    b.x1 = drag.b.x1 + dx; b.x2 = drag.b.x2 + dx; b.y1 = drag.b.y1 + dy; b.y2 = drag.b.y2 + dy; b.conf = null; drag.moved = true;
+  } else if (drag.mode === "resize") {
+    const b = f.boxes[S.sel]; b[drag.h[0]] = cl(x, f.w); b[drag.h[1]] = cl(y, f.h); b.conf = null;
+  }
+  draw();
+});
+window.addEventListener("mouseup", () => {
+  if (!drag) return;
+  const f = curFrame();
+  if (drag.mode === "draw") {
+    const x1 = Math.min(drag.x0, drag.x), x2 = Math.max(drag.x0, drag.x), y1 = Math.min(drag.y0, drag.y), y2 = Math.max(drag.y0, drag.y);
+    if ((x2 - x1) * S.scale > 4 && (y2 - y1) * S.scale > 4) {
+      pushUndo(); f.boxes.push({ cls: S.cls, x1, y1, x2, y2, conf: null }); S.sel = f.boxes.length - 1; touched(f);
+    }
+  } else if (drag.mode === "resize" || (drag.mode === "move" && drag.moved)) {
+    const b = f.boxes[S.sel];
+    [b.x1, b.x2] = [Math.min(b.x1, b.x2), Math.max(b.x1, b.x2)]; [b.y1, b.y2] = [Math.min(b.y1, b.y2), Math.max(b.y1, b.y2)];
+    touched(f);
+  } else if (drag.mode === "move") { S.undo.pop(); }
+  drag = null; draw();
+});
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+  const k = Math.exp(-e.deltaY * 0.0015), [ix, iy] = toImg(sx, sy);
+  S.scale = Math.min(20, Math.max(0.1, S.scale * k)); S.ox = sx - ix * S.scale; S.oy = sy - iy * S.scale; draw();
+}, { passive: false });
+
+// ---------------------------------------------------------------- keyboard
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === "z") { const f = curFrame(); if (f && S.undo.length) { f.boxes = JSON.parse(S.undo.pop()); S.sel = -1; touched(f); } e.preventDefault(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const ci = KEYS.indexOf(k);
+  if (ci >= 0) { setClass(CLASSES[ci]); e.preventDefault(); return; }
+  switch (e.key) {
+    case "Enter": case " ": submit(); e.preventDefault(); break;
+    case "ArrowRight": go(S.cur + 1); e.preventDefault(); break;
+    case "ArrowLeft": go(S.cur - 1); e.preventDefault(); break;
+    case "Delete": case "Backspace": deleteSel(); e.preventDefault(); break;
+    case "Tab": cycleSel(e.shiftKey ? -1 : 1); e.preventDefault(); break;
+    case "Escape": S.sel = -1; drag = null; draw(); break;
+  }
+  if (k === "x") deleteSel();
+  if (k === "n") go(firstTodo(S.cur + 1));
+  if (k === "f") { fit(); draw(); }
+  if (k === "h") { S.hide = true; draw(); }
+  if (k === "u") { const f = curFrame(); if (f) { f.done = false; f.edited = true; saveLocal(); updateProgress(); draw(); } }
+});
+window.addEventListener("keyup", e => { if (e.key.toLowerCase() === "h") { S.hide = false; draw(); } });
+
+// ---------------------------------------------------------------- panel
+function renderClasses() {
+  const f = curFrame(), counts = {};
+  if (f) for (const b of visibleBoxes(f)) counts[b.cls] = (counts[b.cls] || 0) + 1;
+  $("classes").innerHTML = CLASSES.map((c, i) =>
+    `<div class="cls${c === S.cls ? " active" : ""}" data-c="${c}"><span class="key">${KEYS[i].toUpperCase()}</span>` +
+    `<span class="sw" style="background:${COLORS[i]}"></span><span>${c}</span><span class="n">${counts[c] || ""}</span></div>`).join("");
+}
+$("classes").addEventListener("click", e => { const el = e.target.closest(".cls"); if (el) setClass(el.dataset.c); });
+$("thr").addEventListener("input", e => { S.thr = +e.target.value; $("thrVal").textContent = S.thr.toFixed(2); S.sel = -1; renderClasses(); draw(); });
+$("partK").addEventListener("change", () => { rebuildView(); go(firstTodo(0)); });
+$("partN").addEventListener("change", () => { rebuildView(); go(firstTodo(0)); });
+$("btnPrev").onclick = () => go(S.cur - 1);
+$("btnNext").onclick = () => go(S.cur + 1);
+$("btnTodo").onclick = () => go(firstTodo(S.cur + 1));
+$("btnExport").onclick = exportJson;
+$("who").value = localStorage.getItem("canary-labeler:who") || "";
+$("who").addEventListener("change", e => localStorage.setItem("canary-labeler:who", e.target.value));
+window.addEventListener("resize", () => { resize(); fit(); draw(); });
+window.addEventListener("beforeunload", saveLocal);
+renderClasses(); resize(); serverLoad();
+window.CANARY = S;   // for debugging in the browser console
+</script>
+</body>
+</html>

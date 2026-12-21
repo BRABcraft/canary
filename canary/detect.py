@@ -183,7 +183,7 @@ class RFDETRDetector:
              "base": "RFDETRBase", "large": "RFDETRLarge"}
 
     def __init__(self, size: str = "nano", weights: str | None = None, threshold: float = 0.1,
-                 device: str | None = None):
+                 device: str | None = None, optimize: bool = True):
         import rfdetr
         kw = {"device": device} if device else {}     # default: the GPU if PyTorch sees one, else the CPU
         if weights:
@@ -192,6 +192,9 @@ class RFDETRDetector:
         else:
             self.model = getattr(rfdetr, self.SIZES[size])(**kw)
         self.threshold = threshold
+        # RF-DETR's compiled predictor gives the same boxes a little faster. It is built for one batch
+        # size, so short batches are padded. If compiling fails (older PyTorch), the plain model is used.
+        self.optimize, self._pred = optimize, {}
         custom = getattr(getattr(self.model, "model", None), "class_names", None)
         if custom:
             # Fine-tuned model: class_id indexes its own class list.
@@ -204,14 +207,29 @@ class RFDETRDetector:
             self.coco = True
 
     def __call__(self, frame_bgr: np.ndarray) -> Detections:
-        return self._convert(self.model.predict(frame_bgr[:, :, ::-1].copy(), threshold=self.threshold))
+        return self.detect_many([frame_bgr])[0]
 
-    def detect_many(self, frames_bgr: list) -> list:
+    def detect_many(self, frames_bgr: list, batch: int | None = None) -> list:
         """Detect on several frames in one model call (one GPU batch). Same
         results as calling the detector frame by frame, but faster on a GPU."""
-        out = self.model.predict([f[:, :, ::-1].copy() for f in frames_bgr], threshold=self.threshold)
+        rgb = [f[:, :, ::-1].copy() for f in frames_bgr]
+        out = self._predict(rgb, batch or len(rgb))
         out = out if isinstance(out, (list, tuple)) else [out]
-        return [self._convert(d) for d in out]
+        return [self._convert(d) for d in out[:len(rgb)]]
+
+    def _predict(self, rgb: list, batch: int):
+        if self.optimize and len(rgb) <= batch:
+            try:
+                if batch not in self._pred:
+                    import warnings
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        self._pred[batch] = self.model.inference(compile=True, batch_size=batch)
+                return self._pred[batch].predict(rgb + [rgb[-1]] * (batch - len(rgb)), threshold=self.threshold)
+            except Exception as e:                       # e.g. compiling not supported here
+                print(f"Note: optimized detector unavailable ({type(e).__name__}); using the plain model.")
+                self.optimize = False
+        return self.model.predict(rgb, threshold=self.threshold)
 
     def _convert(self, det) -> Detections:
         xyxy, conf, cls = [], [], []
@@ -243,5 +261,6 @@ class ReplayDetector:
 def build_detector(cfg: dict):
     kind = (cfg or {}).get("type", "rfdetr")
     if kind == "rfdetr":
-        return RFDETRDetector(cfg.get("size", "nano"), cfg.get("weights"), cfg.get("threshold", 0.1), cfg.get("device"))
+        return RFDETRDetector(cfg.get("size", "nano"), cfg.get("weights"), cfg.get("threshold", 0.1), cfg.get("device"),
+                              cfg.get("optimize", True))
     raise ValueError(f"Unknown detector type {kind!r}")

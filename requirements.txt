@@ -7,4 +7,5 @@ numpy
 pandas
 scipy
 opencv-python
+openvino        # runs the people detector on Intel graphics (canary people)
 pytest

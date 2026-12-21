@@ -257,3 +257,13 @@ def test_shards_cover_every_video_once(tmp_path):
     assert is_done(out, vids[0])
     with pytest.raises(ValueError):
         parse_shard("4/3")
+
+
+def test_turn_margin_score():
+    from canary.risk import turn_margin_score
+    assert turn_margin_score([], 10) == 100
+    assert turn_margin_score([0.0], 1) == 0
+    assert abs(turn_margin_score([1.5], 2) - 75) < 1e-9       # one clear turn, one at half the margin
+    assert turn_margin_score([1.0], 10) < turn_margin_score([2.0], 10)
+    with pytest.raises(ValueError):
+        turn_margin_score([1.0, 1.0], 1)

@@ -39,7 +39,15 @@ py scripts\prelabel.py frames\round1 frames\round1_tasks.json --site sites\miovi
 This puts CANARY's own boxes on every frame so people correct boxes instead of
 drawing all of them (about 10-20 vehicles per frame at this site).
 
-## 4. Label in Label Studio (free, runs on your laptop, nothing uploaded)
+## 4. Label
+
+**Fastest: the CANARY labeler**, a separate self-contained folder
+(`canary-labeler`, kept outside this repo; copy it to each labeler's computer).
+Open its `index.html` in Chrome or Edge, load the `round1` frames folder and
+`round1_tasks.json`, fix the pre-labels with one-key shortcuts, and export. Its
+`README.md` has the keys. Then skip to step 5 with its export file.
+
+**Alternative: Label Studio** (free, runs on your laptop, nothing uploaded):
 
 Install it once in its own environment (it has many dependencies):
 

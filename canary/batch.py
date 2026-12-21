@@ -7,6 +7,10 @@ done when its meta.json exists (process_video writes it last), so a stopped
 batch picks up where it left off, and finished run folders from different
 computers can simply be copied into one folder.
 
+After the vehicles, each video is searched for people walking and biking
+(people.csv, see people.py) unless --no-people is given. A run whose people
+search is missing is picked up again on the next start.
+
     py -m canary batch "D:\\miovision" sites\\miovision_dec2026.json --out runs\\dec2026 --shard 1/2
     py -m canary batch "D:\\miovision" sites\\miovision_dec2026.json --out runs\\dec2026 --shard 2/2
     py -m canary batch-status "D:\\miovision" --out runs\\dec2026
@@ -56,23 +60,47 @@ def is_done(out: Path, video: Path) -> bool:
     return (run_dir(out, video) / "meta.json").exists()
 
 
+_NET = {}
+
+
+def add_people(video, site, rd, every_s: float = 4.0, max_s: float | None = None) -> dict | None:
+    """Search one processed video for people walking and biking (people.csv). Never stops a batch:
+    if it fails, run `canary people` on the same folders later."""
+    from .people import find_people, make_people_net
+    try:
+        if "net" not in _NET:
+            _NET["net"] = make_people_net()
+            print(f"  people search runs on {_NET['net'].device}", flush=True)
+        info = find_people(video, site, rd, _NET["net"], every_s, max_s=max_s, verbose=False)
+        print(f"  people and bikes: {info['by_class'] or 'nobody'} ({info['total_s']:.0f} s)", flush=True)
+        return info
+    except Exception as e:
+        print(f"  people search skipped ({type(e).__name__}: {e}). Retry later with `canary people`.", flush=True)
+        return None
+
+
 def run_batch(inputs: list[str], site_path: str, out: str, shard: str | None = None, batch: int | None = None,
-              analyze: bool = False, max_s: float | None = None) -> list[Path]:
+              analyze: bool = False, max_s: float | None = None, people: bool = True, people_every: float = 4.0,
+              overlap: bool = True) -> list[Path]:
     from .pipeline import process_video
     from .site import SiteConfig
     site = SiteConfig.load(site_path)
     videos = list_videos(inputs)
     mine = shard_of(videos, parse_shard(shard))
-    todo = [v for v in mine if not is_done(Path(out), v)]
+    need_people = lambda v: people and not (run_dir(Path(out), v) / "people.json").exists()
+    todo = [v for v in mine if not is_done(Path(out), v) or need_people(v)]
     print(f"{len(videos)} videos in total; this shard has {len(mine)}, {len(mine) - len(todo)} already done, "
-          f"{len(todo)} to process.")
+          f"{len(todo)} to process." + ("" if people else " (vehicles only)"))
     done = []
     for i, v in enumerate(todo, 1):
         rd = run_dir(Path(out), v)
         print(f"[{i}/{len(todo)}] {v.name} -> {rd}", flush=True)
         t = time.time()
-        process_video(v, site, rd, max_s=max_s, batch=batch)
-        site.save(rd / "site.json")
+        if not is_done(Path(out), v):
+            process_video(v, site, rd, max_s=max_s, batch=batch, overlap=overlap)
+            site.save(rd / "site.json")
+        if people:
+            add_people(v, site, rd, people_every, max_s=max_s)
         if analyze:
             if site.image_points:
                 from .analyze import analyze_run
