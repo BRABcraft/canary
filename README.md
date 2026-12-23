@@ -1,14 +1,15 @@
 # CANARY Tier 3: portable intersection near-miss AI
 
 Put a camera on a tripod at an intersection, record, and CANARY measures what
-happened: who used the intersection, how fast vehicles went, and every near-miss
-(PET, TTC, hard braking). It then trains **our own model**, a path predictor that
-sees conflicts coming 1–3 seconds ahead.
+happened: who used the intersection, how fast vehicles went, and the near misses
+(PET, TTC, hard braking). It can also train an experimental path predictor that
+tries to see conflicts coming 1–3 seconds ahead.
 
-**Status (Nov 27, 2026):** all code runs and 12 automated tests pass. The real
-detector and tracker were checked on a short test clip. Everything else has been
-tested only on **synthetic** intersections. No real footage has gone through it
-yet, so **no accuracy numbers exist yet**: they come from your first sessions.
+**Status (Dec 23, 2026):** CANARY has processed one week (168 hours) of real city
+video from one signalized intersection in Virginia Beach, and 32 automated tests
+pass. The first results and the accuracy checks are below. The path predictor
+(PathLSTM) has been trained only on **synthetic** intersections and was not used
+for these results.
 
 ```
 video ──► 1 detect (RF-DETR) ──► 2 track (ByteTrack) ──► 3 map to road (homography)
@@ -16,12 +17,46 @@ video ──► 1 detect (RF-DETR) ──► 2 track (ByteTrack) ──► 3 map
       ──► 6 risk summary + report.md          ──► 7 PathLSTM: predict next 3 s, early warnings
 ```
 
+## First real results (December 4-11, 2026)
+
+Early results from **one intersection**. They are near misses, not crash rates.
+
+| Measure | Result |
+|---|---|
+| Vehicles counted | about 239,000 |
+| Left turns followed | 26,739 |
+| Close left-turn crossings (gap under 3 s) | 1,925 |
+| Left turns with a near miss | 5.9% |
+| Hour with the highest near-miss share | 10 a.m., 10.3% of left turns |
+| Left-turn safety score (0 to 100) | 97.4 |
+| Close passes with people walking or biking | 23 |
+| Wet roads vs. dry, same times of day | 109 vs. about 114 expected: no clear difference |
+
+**How the score works:** a left turn earns 100 points if no other vehicle crossed
+its path within 3 seconds, and proportionally less for a smaller gap (1.5 s earns
+50, 0 s earns 0). The score is the average over all left turns
+(`turn_margin_score` in `canary/risk.py`). It is not calibrated against crashes.
+
+**How accurate was it?**
+
+- **Finding vehicles:** on 44 test pictures (335 vehicles) kept out of training,
+  the share of vehicles found went from 78% before training to 79% after, and box
+  accuracy went from 89% to 93%.
+- **Counting:** four 4-minute counts by hand vs. CANARY: 86 vs. 88, 64 vs. 63,
+  25 vs. 26, and 45 vs. 37. In the last one, on the far-left road, CANARY missed 18%.
+- **People walking or biking:** CANARY first flagged 81 close passes. Checking them
+  by eye and correcting the gap times left 23, so a person must review these.
+- **Vehicle close crossings:** we looked at 103 flagged crossings in the video. We
+  have **not** yet timed the gaps by hand.
+- **Distance:** a 12-foot lane measured 11.7 feet (about 2.5% off). Speeds have not
+  been checked against a car driven at a known speed.
+
 ## The two models you train
 
 | Model | What it learns | Labels needed | Where it trains | Proof it works |
 |---|---|---|---|---|
 | **Road-user detector** (RF-DETR fine-tune) | Spot pedestrians, cyclists, scooters, cars, trucks and buses in *our* camera's view | ~1,500–3,000 boxed frames | Google Colab GPU (`scripts/finetune_rfdetr.py`) | `scripts/eval_detector.py`: precision/recall before vs after fine-tuning |
-| **PathLSTM** (the centerpiece) | Where each road user will be in the next 1–3 s, from its last 1 s | **None.** A track's future positions are its own labels | This laptop, minutes (`train-predictor`) | Error vs the constant-velocity baseline on a held-out session; early-warning recall, lead time and precision (`eval-warning`) |
+| **PathLSTM** (experimental) | Where each road user will be in the next 1–3 s, from its last 1 s | **None.** A track's future positions are its own labels | This laptop, minutes (`train-predictor`) | Error vs the constant-velocity baseline on a held-out session; early-warning recall, lead time and precision (`eval-warning`) |
 
 ## Setup (once)
 
@@ -30,7 +65,7 @@ The virtual environment is already in `.venv` (Python 3.12, CPU PyTorch). In Pow
 ```powershell
 cd $HOME\Downloads\canary
 .\.venv\Scripts\Activate.ps1
-python -m pytest            # should say 12 passed
+python -m pytest            # should say 32 passed
 python -m canary demo       # synthetic run -> runs\synthetic_demo\report.md
 ```
 
@@ -243,8 +278,9 @@ Three problems showed up when we ran CANARY on 8 hours of city Miovision footage
 | `conflict_rates.csv` | Conflicts per hour and per 1,000 road users (compare sites fairly) |
 | `summary.json`, `report.md` | Everything above in one page; every number traces to a CSV |
 
-## Honest limitations (say these before a judge does)
+## Honest limitations
 
+- All real results come from one camera at one intersection. Other sites may differ.
 - Synthetic results show the code is consistent, **not** that it is accurate on real video.
   On synthetic data the pipeline recovered about 96% of true close calls (PET < 3 s),
   at about 77% precision. The simulated intersection is far more conflict-heavy than a real one.
@@ -279,3 +315,12 @@ labeler/                one-file labeling tool (HTML + JS, works offline)
 results_page/           research scripts behind the results page and report figures (Dec 2026)
 tests/                  pytest suite
 ```
+
+## Credits
+
+Built by a team of three high school students in Virginia Beach for the
+2027 Presidential SI Challenge. Much of the code was written with Claude Code, an SI
+coding tool from Anthropic. CANARY uses
+[RF-DETR](https://github.com/roboflow/rf-detr) (Apache 2.0) to find road users, follows
+the [ByteTrack](https://arxiv.org/abs/2110.06864) method to track them, and gets hourly
+weather from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/).
