@@ -329,3 +329,7 @@ coding tool from Anthropic. CANARY uses
 [RF-DETR](https://github.com/roboflow/rf-detr) (Apache 2.0) to find road users, follows
 the [ByteTrack](https://arxiv.org/abs/2110.06864) method to track them, and gets hourly
 weather from the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/).
+
+## License
+
+CANARY is open source under the [MIT License](LICENSE).
