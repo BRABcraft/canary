@@ -26,11 +26,15 @@ Early results from **one intersection**. They are near misses, not crash rates.
 | Vehicles counted | about 239,000 |
 | Left turns followed | 26,739 |
 | Close left-turn crossings (gap under 3 s) | 1,925 |
-| Left turns with a near miss | 5.9% |
+| Left turns with a near miss | 5.9%* |
 | Hour with the highest near-miss share | 10 a.m., 10.3% of left turns |
 | Left-turn safety score (0 to 100) | 97.4 |
 | Close passes with people walking or biking | 23 |
 | Wet roads vs. dry, same times of day | 109 vs. about 114 expected: no clear difference |
+
+\* The 5.9% covers only the 26,739 left turns followed from entry to exit. The 1,925
+crossings also include turns that were followed only part of the way, so dividing
+1,925 by 26,739 gives a different number (7.2%).
 
 **How the score works:** a left turn earns 100 points if no other vehicle crossed
 its path within 3 seconds, and proportionally less for a smaller gap (1.5 s earns
@@ -39,12 +43,13 @@ its path within 3 seconds, and proportionally less for a smaller gap (1.5 s earn
 
 **How accurate was it?**
 
-- **Finding vehicles:** on 44 test pictures (335 vehicles) kept out of training,
-  the share of vehicles found went from 78% before training to 79% after, and box
+- **Finding vehicles:** we labeled 496 pictures: 432 for training, 20 for validation
+  and 44 for testing. On the 44 test pictures (335 vehicles), the share of vehicles found went from 78% before training to 79% after, and box
   accuracy went from 89% to 93%.
 - **Counting:** four 4-minute counts by hand vs. CANARY: 86 vs. 88, 64 vs. 63,
   25 vs. 26, and 45 vs. 37. In the last one, on the far-left road, CANARY missed 18%.
-- **People walking or biking:** CANARY first flagged 81 close passes. Checking them
+- **People walking or biking:** found by RF-DETR with its original pretrained weights,
+  not the ones we trained (see below). CANARY first flagged 81 close passes. Checking them
   by eye and correcting the gap times left 23, so a person must review these.
 - **Vehicle close crossings:** we looked at 103 flagged crossings in the video. We
   have **not** yet timed the gaps by hand.
@@ -55,7 +60,7 @@ its path within 3 seconds, and proportionally less for a smaller gap (1.5 s earn
 
 | Model | What it learns | Labels needed | Where it trains | Proof it works |
 |---|---|---|---|---|
-| **Road-user detector** (RF-DETR fine-tune) | Spot pedestrians, cyclists, scooters, cars, trucks and buses in *our* camera's view | ~1,500–3,000 boxed frames | Google Colab GPU (`scripts/finetune_rfdetr.py`) | `scripts/eval_detector.py`: precision/recall before vs after fine-tuning |
+| **Road-user detector** (RF-DETR fine-tune) | Spot cars, trucks, buses and other vehicles in *our* camera's view. People are found with pretrained weights for now | ~1,500–3,000 boxed frames | Google Colab GPU (`scripts/finetune_rfdetr.py`) | `scripts/eval_detector.py`: precision/recall before vs after fine-tuning |
 | **PathLSTM** (experimental) | Where each road user will be in the next 1–3 s, from its last 1 s | **None.** A track's future positions are its own labels | This laptop, minutes (`train-predictor`) | Error vs the constant-velocity baseline on a held-out session; early-warning recall, lead time and precision (`eval-warning`) |
 
 ## Setup (once)
@@ -109,11 +114,11 @@ To rebuild on another computer: `py -3.12 -m venv .venv`, then install CPU torch
 
 ## Pedestrians, cyclists and motorcyclists (Dec 19, 2026)
 
-Our fine-tuned detector learned vehicles well but almost never saw a person (12
-labeled pedestrians, no cyclists). A second detector, RF-DETR nano with its
-original COCO weights, finds people and bikes. **`process` and `batch` now run it
-on each video right after the vehicles**, so one command gives both `tracks.csv`
-and `people.csv` (add `--no-people` for vehicles only). It runs on an NVIDIA card
+CANARY uses RF-DETR in two passes: our fine-tuned weights find vehicles, and
+RF-DETR nano with its original COCO weights finds people and bikes. Our training
+pictures had too few people to learn from (12 labeled pedestrians, no cyclists).
+**`process` and `batch` run both passes on each video**, so one command gives both
+`tracks.csv` and `people.csv` (add `--no-people` for vehicles only). The people pass runs on an NVIDIA card
 through PyTorch if there is one, and otherwise through OpenVINO on an Intel
 graphics chip or the CPU. For run folders made before this change:
 
@@ -304,7 +309,7 @@ canary/conflicts.py     PET, TTC (ellipse bodies), hard braking
 canary/risk.py          conflict rates, extreme-value estimate
 canary/analyze.py       runs steps 2-6, writes report.md
 canary/batch.py         many videos split across computers (--shard), people search after each video, gpu-check
-canary/people.py        second detector for people walking and biking (OpenVINO or PyTorch)
+canary/people.py        people pass: RF-DETR nano, pretrained weights (OpenVINO or PyTorch)
 canary/weather.py       hourly airport weather lined up with clock hours
 canary/predict/         PathLSTM: dataset windows, model, training, early-warning scoring
 canary/synth.py         synthetic intersection for testing
